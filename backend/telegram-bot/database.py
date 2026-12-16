@@ -316,6 +316,12 @@ class BotDatabase:
                     "INSERT OR REPLACE INTO settings (key, value) VALUES ('unlimited_plan_seeded_v1', '1')"
                 )
 
+            # Repair plan_unlimited_2u tier if an earlier price edit coerced 'unlimited' to 'normal'
+            await db.execute(
+                "UPDATE plans SET tier = 'unlimited' WHERE id = 'plan_unlimited_2u' AND COALESCE(tier, '') != 'unlimited'"
+            )
+            await db.commit()
+
             # Seed default bot admins ONLY IF bot_admins table is completely empty (initial bootstrap)
             async with db.execute("SELECT COUNT(*) FROM bot_admins") as cur:
                 count_row = await cur.fetchone()
@@ -390,7 +396,8 @@ class BotDatabase:
                 return dict(row) if row else None
 
     async def add_or_update_plan(self, plan_id: str, title: str, days: int, traffic_gb: int, max_devices: int, price_toman: int, is_active: int = 1, sort_order: int = 0, tier: str = "normal"):
-        norm_tier = "vip" if str(tier).lower() == "vip" else "normal"
+        raw_tier = str(tier or "normal").strip().lower()
+        norm_tier = raw_tier if raw_tier in ("normal", "vip", "unlimited") else "normal"
         async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
             await db.execute("""
                 INSERT INTO plans (id, title, days, traffic_gb, max_devices, price_toman, is_active, sort_order, tier)
