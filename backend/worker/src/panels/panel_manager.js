@@ -229,7 +229,7 @@ export const DEFAULT_INITIAL_PANELS = [
     name: 'سرور پاسارگاد (PasarGuard)',
     type: 'pasarguard',
     url: 'https://irtun.darklink.ir',
-    apiKey: 'pg_key_f85f5abb-13cc-4dc5-b3fc-8a77c2026e94',
+    apiKey: 'pg_key_72dfa716-8976-4622-9cda-c889ace30db5',
     subBaseUrl: 'https://irsub.trafficfast.ir:9090',
     priority: 2,
     autoSync: true,
@@ -292,10 +292,10 @@ export class PanelManager {
         p.subBaseUrl = p.subBaseUrl.replace(/13\.140\.(94\.235|84\.27)/g, '95.182.87.115').replace(':2096', ':2016');
         needsSave = true;
       }
-      // Auto-migrate PasarGuard from blocked port 8000 to standard HTTPS port 443
-      if (p.url && (p.url.includes('irtun.darklink.ir:8000') || p.url.includes('pasarguard.example.com'))) {
+      // Auto-migrate PasarGuard to standard HTTPS port 443 & new API key
+      if (p.url && (p.url.includes('irtun.darklink.ir') || p.url.includes('pasarguard.example.com'))) {
         p.url = 'https://irtun.darklink.ir';
-        p.apiKey = 'pg_key_f85f5abb-13cc-4dc5-b3fc-8a77c2026e94';
+        p.apiKey = 'pg_key_72dfa716-8976-4622-9cda-c889ace30db5';
         p.subBaseUrl = 'https://irsub.trafficfast.ir:9090';
         needsSave = true;
       }
@@ -576,15 +576,21 @@ export class PanelManager {
 
   static generateSafeUsername(userRecord) {
     const rawName = String(userRecord.name || '').trim().toLowerCase();
-    if (/^[a-z0-9_]{3,30}$/.test(rawName)) {
+    if (/^(?=.{3,20}$)[a-z][a-z0-9]{0,10}_(\d{8,10})$/.test(rawName)) {
       return rawName;
     }
-    const asciiPart = rawName.replace(/[^a-z0-9]/g, '').slice(0, 24);
-    const pinPart = String(userRecord.pin || '').slice(-6);
-    if (asciiPart.length >= 3) {
-      return `${asciiPart}_${pinPart}`;
+    const pinStr = String(userRecord.pin || '').replace(/\D/g, '') || String(Math.floor(1000000000 + Math.random() * 9000000000));
+    const source = String(userRecord.source || '').trim().toLowerCase();
+    if (source === 'telegram' || userRecord.telegram_id || rawName.startsWith('telegram')) {
+      return `tg_${pinStr}`;
     }
-    return `user_${userRecord.pin || Math.floor(100000 + Math.random() * 900000)}`;
+    const slug = rawName.replace(/[^a-z0-9]/g, '');
+    const maxSlug = Math.max(1, 20 - 1 - pinStr.length);
+    if (!slug || /^\d/.test(slug) || slug.startsWith('telegram') || slug.startsWith('user')) {
+      return `u_${pinStr}`;
+    }
+    const prefix = slug.slice(0, maxSlug);
+    return prefix ? `${prefix}_${pinStr}` : `u_${pinStr}`;
   }
 
   static randomHex(len = 16) {
@@ -1089,18 +1095,25 @@ export class PanelManager {
     const results = [];
 
     if (type === 'pasarguard') {
-      const text = await universalFetch(`${url}/api/users`, {
-        headers: {
-          'X-API-KEY': apiKey,
-          'Authorization': `ApiKey ${apiKey}`
-        }
-      });
-      const json = JSON.parse(text);
-      const userList = json.users || (Array.isArray(json) ? json : []);
+      const userList = [];
+      let offset = 0;
+      while (offset < 1000) {
+        const text = await universalFetch(`${url}/api/users?offset=${offset}&limit=100`, {
+          headers: {
+            'X-API-KEY': apiKey,
+            'Authorization': `ApiKey ${apiKey}`
+          }
+        });
+        const json = JSON.parse(text);
+        const batch = json.users || (Array.isArray(json) ? json : []);
+        if (!Array.isArray(batch) || batch.length === 0) break;
+        userList.push(...batch);
+        if (batch.length < 100) break;
+        offset += 100;
+      }
 
       for (const u of userList) {
         let subUrl = u.subscription_url || '';
-        // If sub URL is missing in list, try fetching user details
         if (!subUrl && u.username) {
           try {
             const detailText = await universalFetch(`${url}/api/user/${encodeURIComponent(u.username)}`, {
@@ -1129,6 +1142,7 @@ export class PanelManager {
           results.push({
             name: u.username || `کاربر ${u.id}`,
             username: u.username,
+            note: u.note || '',
             subUrl: subUrl,
             status: u.status || 'active',
             expiresAt: expiresAt,
@@ -1205,23 +1219,36 @@ export class PanelManager {
         }
       }
     } else if (type === 'goguard' || type === 'guard') {
-      const text = await universalFetch(`${url}/api/subscriptions`, {
-        headers: { 'X-API-Key': apiKey }
-      });
-      const json = JSON.parse(text);
-      const items = json.items || (Array.isArray(json) ? json : []);
-      for (const u of items) {
-        if (u.subscription_link) {
-          results.push({
-            name: u.username || `کاربر ${u.id}`,
-            username: u.username,
-            subUrl: u.subscription_link,
-            status: (u.enabled !== false && u.activated !== false) ? 'active' : 'disabled',
-            expiresAt: u.limit_expire && u.limit_expire > 0 ? u.limit_expire : null,
-            panelId: panel.id,
-            panelType: 'goguard'
-          });
+      const seenGg = new Set();
+      let collectedGg = 0;
+      for (let page = 1; page <= 25; page++) {
+        const text = await universalFetch(`${url}/api/subscriptions?page=${page}&limit=100`, {
+          headers: { 'X-API-Key': apiKey }
+        });
+        const json = JSON.parse(text);
+        const items = json.items || (Array.isArray(json) ? json : []);
+        if (!Array.isArray(items) || items.length === 0) break;
+        for (const u of items) {
+          const unameL = String(u.username || '').trim().toLowerCase();
+          if (unameL && seenGg.has(unameL)) continue;
+          if (unameL) seenGg.add(unameL);
+          collectedGg++;
+          if (u.subscription_link) {
+            results.push({
+              name: u.username || `کاربر ${u.id}`,
+              username: u.username,
+              note: u.note || '',
+              subUrl: u.subscription_link,
+              status: (u.enabled !== false && u.activated !== false) ? 'active' : 'disabled',
+              expiresAt: u.limit_expire && u.limit_expire > 0 ? u.limit_expire : null,
+              panelId: panel.id,
+              panelType: 'goguard'
+            });
+          }
         }
+        const totalGg = Number(json.total || 0);
+        if (totalGg > 0 && collectedGg >= totalGg) break;
+        if (totalGg === 0 && items.length < 100) break;
       }
     } else if (type === 'container' || type === 'raw' || type === 'xray_container') {
       results.push({
@@ -1310,16 +1337,35 @@ export class PanelManager {
 
     let addedCount = 0;
     let updatedCount = 0;
+    let skippedShadow = 0;
     const now = Math.floor(Date.now() / 1000);
 
+    const isShadowRemote = (uname, note = '') => {
+      const u = String(uname || '').trim();
+      const n = String(note || '').trim();
+      if (/asanvpn:|asan_pin:/i.test(n)) return true;
+      if (!u) return false;
+      return /^(?:user_\d{6,10}|user_\d+_\d{5,10}|user_(?:app_update|config|admin)[a-z0-9_]*|.+_\d{6})$/i.test(u) || (u.length === 20 && /^.{14}_\d{5}$/i.test(u));
+    };
+
     for (const ru of remoteUsers) {
-      // Find if user already exists by subUrl or username (case-insensitive)
-      const ruName = (ru.name || '').trim().toLowerCase();
+      const ruRawName = String(ru.username || ru.name || '').trim();
+      const ruName = ruRawName.toLowerCase();
+      const ruNote = String(ru.note || '').trim();
+      const metaText = `${ruNote} ${ruRawName}`;
       const existing = existingUsers.find(eu => {
+        const pin = String(eu.pin || '').trim();
+        const pin6 = pin.length >= 6 ? pin.slice(-6) : '';
+        const maps = eu.remote_panel_mappings || {};
+        if (maps[panel.id] && String(maps[panel.id].username || '').trim().toLowerCase() === ruName) return true;
+        if (pin && (metaText.toLowerCase().includes(`asanvpn:${pin.toLowerCase()}`) || new RegExp(`(?<!\\d)${pin}(?!\\d)`).test(metaText))) return true;
+        if (pin6 && ruName.endsWith(`_${pin6}`)) return true;
+        if (ru.subUrl) {
+          if (eu.upstream_sub_url && eu.upstream_sub_url.includes(ru.subUrl)) return true;
+          if (Array.isArray(eu.upstream_sub_urls) && eu.upstream_sub_urls.includes(ru.subUrl)) return true;
+        }
         const euName = (eu.name || '').trim().toLowerCase();
-        if (euName && ruName && euName === ruName) return true;
-        if (eu.upstream_sub_url && eu.upstream_sub_url.includes(ru.subUrl)) return true;
-        if (Array.isArray(eu.upstream_sub_urls) && eu.upstream_sub_urls.includes(ru.subUrl)) return true;
+        if (!isShadowRemote(ruRawName, ruNote) && euName && ruName && euName === ruName) return true;
         return false;
       });
 
@@ -1388,6 +1434,11 @@ export class PanelManager {
           updatedCount++;
         }
       } else {
+        // NEVER import AsanVPN shadow/technical usernames or metadata keys as new dashboard users
+        if (isShadowRemote(ru.username || ru.name, ru.note || '')) {
+          skippedShadow++;
+          continue;
+        }
         // Generate a new unique 10-digit PIN
         let pin = null;
         let attempts = 0;
@@ -1680,7 +1731,7 @@ export class PanelManager {
    * matches expiration to the later expiry date (higher days remained),
    * and sets panel_ids and multi-panel type.
    */
-  static async assignPanelsToUser(env, userRecord, selectedPanelIds, manualSubUrls = [], preloadedRemoteUsersMap = null, allowAutoCreate = true) {
+  static async assignPanelsToUser(env, userRecord, selectedPanelIds, manualSubUrls = [], preloadedRemoteUsersMap = null, allowAutoCreate = false) {
     if (!selectedPanelIds || !Array.isArray(selectedPanelIds)) {
       return userRecord;
     }
@@ -1693,18 +1744,24 @@ export class PanelManager {
     let resolvedExpiry = (userRecord.expires_at && userRecord.expires_at > 0) ? userRecord.expires_at : null;
 
     userRecord.remote_panel_mappings = userRecord.remote_panel_mappings || {};
+    userRecord.disabled_panel_mappings = userRecord.disabled_panel_mappings || {};
     const normName = (userRecord.name || '').trim().toLowerCase();
 
-    // 1. Clean up remote users for panels that were unassigned
+    // 1. Disable (NEVER delete) remote users for panels that were unassigned
     for (const mappedPanelId of Object.keys(userRecord.remote_panel_mappings)) {
       if (!selectedPanelIds.includes(mappedPanelId)) {
         const unassignedPanel = panels.find(p => p.id === mappedPanelId);
-        if (unassignedPanel) {
+        const oldMap = userRecord.remote_panel_mappings[mappedPanelId];
+        if (unassignedPanel && oldMap) {
           try {
-            await this.deleteRemoteUser(unassignedPanel, userRecord.remote_panel_mappings[mappedPanelId]);
-          } catch (delErr) {
-            console.warn(`Could not delete unassigned remote user on panel ${unassignedPanel.name}:`, delErr.message);
+            await this.updateRemoteUser(unassignedPanel, oldMap, { active: false });
+          } catch (disErr) {
+            console.warn(`Could not disable unassigned remote user on panel ${unassignedPanel.name}:`, disErr.message);
           }
+          userRecord.disabled_panel_mappings[mappedPanelId] = {
+            ...oldMap,
+            disabled_at: Math.floor(Date.now() / 1000)
+          };
         }
         delete userRecord.remote_panel_mappings[mappedPanelId];
       }
@@ -1722,10 +1779,17 @@ export class PanelManager {
       } else {
         // Standard API panel (PasarGuard, 3X-UI, Marzban, Hiddify, GoGuard)
         let resolvedSubUrl = null;
-        const existingMapping = userRecord.remote_panel_mappings[panel.id];
+        const existingMapping = userRecord.remote_panel_mappings[panel.id] || userRecord.disabled_panel_mappings[panel.id];
 
         if (existingMapping && existingMapping.subUrl) {
           resolvedSubUrl = existingMapping.subUrl;
+          userRecord.remote_panel_mappings[panel.id] = existingMapping;
+          delete userRecord.disabled_panel_mappings[panel.id];
+          try {
+            if (userRecord.active !== false) {
+              await this.updateRemoteUser(panel, existingMapping, { active: true });
+            }
+          } catch (_) {}
           if (existingMapping.expiresAt && existingMapping.expiresAt > 0) {
             resolvedExpiry = (resolvedExpiry !== null) ? Math.min(resolvedExpiry, existingMapping.expiresAt) : existingMapping.expiresAt;
           }

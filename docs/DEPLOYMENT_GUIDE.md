@@ -1,114 +1,103 @@
-# 🚀 AsanVPN Deployment Guide
+# 🚀 راهنمای جامع استقرار AsanVPN
 
-This guide covers setting up:
-1. **Cloudflare Worker Middleware** with Cloudflare KV
-2. **Telegram Admin Bot & CLI**
-3. **Android Client Application**
+این راهنما مراحل راه‌اندازی بخش‌های زیر را پوشش می‌دهد:
+1. **واسط ابری (Cloudflare Worker / Arvan Edge / VPS API)**
+2. **ربات فروش و مدیریت تلگرام**
+3. **اپلیکیشن کلاینت اندروید**
 
 ---
 
-## 1. Cloudflare Worker Deployment
+## ۱. استقرار سرور واسط (Cloudflare Worker)
 
-### Prerequisites:
-- A free or paid [Cloudflare Account](https://dash.cloudflare.com)
-- Node.js (v18 or newer installed)
+### پیش‌نیازها:
+- حساب کاربری [Cloudflare](https://dash.cloudflare.com)
+- Node.js (نسخه ۱۸ یا بالاتر)
 
-### Steps:
+### مراحل اجرا:
 ```bash
 cd backend/worker
 
-# Install Wrangler CLI
+# نصب وابستگی‌ها و Wrangler CLI
 npm install
 
-# Authenticate with Cloudflare
+# احراز هویت در کلودفلر
 npx wrangler login
 
-# Create the KV Namespace for user PIN storage
+# ساخت فضای ذخیره‌سازی KV برای کاربران
 npx wrangler kv:namespace create VPN_USERS
 ```
 
-Copy the returned `id` (e.g., `4a1f...`) and paste it into `wrangler.toml`:
+شناسه `id` دریافت‌شده را در فایل `wrangler.toml` قرار دهید:
 ```toml
 [[kv_namespaces]]
 binding = "VPN_USERS"
 id = "YOUR_ACTUAL_KV_NAMESPACE_ID"
 ```
 
-Configure your secrets in `wrangler.toml` or via command line:
+تنظیم توکن امنیتی ادمین:
 ```bash
 npx wrangler secret put ADMIN_TOKEN
-# Type your secure admin secret token (e.g. MySuperSecretToken123!)
+# توکن محرمانه خود را وارد کنید
 ```
 
-Deploy the worker:
+استقرار ورکر:
 ```bash
 npx wrangler deploy
 ```
 
-Your Worker will now be live at:
+آدرس ورکر شما به شکل زیر فعال خواهد شد:
 `https://asanvpn-worker.<your-subdomain>.workers.dev`
 
-*(Tip: You can also bind a custom domain in your Cloudflare dashboard under Worker -> Custom Domains, e.g. `api.yourdomain.com`).*
+*(نکته: می‌توانید از بخش Custom Domains در داشبورد کلودفلر دامنه اختصاصی متصل کنید.)*
 
 ---
 
-## 2. Telegram Admin Bot & CLI Setup
+## ۲. راه‌اندازی ربات فروش و مدیریت تلگرام
 
-### Prerequisites:
-- Python 3.10+
-- Telegram Bot Token from [@BotFather](https://t.me/BotFather)
+### پیش‌نیازها:
+- پایتون ۳.۱۰ یا بالاتر
+- توکن ربات تلگرام از [@BotFather](https://t.me/BotFather)
 
-### Configuration:
+### پیکربندی:
 ```bash
-cd backend/bot
+cd backend/telegram-bot
 pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Edit `.env`:
+فایل `.env` را با اطلاعات خود ویرایش کنید:
 ```env
 TELEGRAM_BOT_TOKEN="123456789:ABCdefGHIjklMNOpqrsTUVwxyz"
 ADMIN_CHAT_IDS="YOUR_TELEGRAM_USER_ID"
-WORKER_URL="https://asanvpn-worker.yoursubdomain.workers.dev"
-ADMIN_TOKEN="MySuperSecretToken123!"
+WORKER_URL="http://127.0.0.1:80"
+ADMIN_TOKEN="YOUR_SECURE_ADMIN_TOKEN"
 ```
 
-### Running the Bot:
+### اجرای ربات:
 ```bash
-python admin_bot.py
+python main.py
 ```
-If `TELEGRAM_BOT_TOKEN` is set, the bot will start polling and respond to `/start`, `/new`, `/users`, `/reset`, and `/switch_domain`.
-If run without a bot token, it automatically runs as an interactive terminal CLI menu.
+پس از اجرا، ربات از طریق منوهای دکمه‌ای از خرید اشتراک‌های **عادی** و **VIP**، تمدید اشتراک، تست رایگان، پرداخت و پنل ادمین (شامل تغییر قیمت هر گیگابایت برای هر دو سطح) پشتیبانی می‌کند.
 
 ---
 
-## 3. Android Client Setup & Build
+## ۳. بیلد و تنظیم اپلیکیشن اندروید
 
-The Android client is built with **Kotlin + Jetpack Compose** and targets Android 7.0+ (API 24 to 34).
+اپلیکیشن اندروید با **Kotlin + Jetpack Compose** ساخته شده و از اندروید ۷.۰ به بالا (API 24 تا 34) پشتیبانی می‌کند.
 
-### Project Configuration:
-1. Open the `android/` directory in Android Studio (Giraffe, Hedgehog, or newer).
-2. Open `android/app/src/main/java/com/asanvpn/app/data/VpnRepository.kt`.
-3. In `workerEndpoints`, enter your deployed Cloudflare Worker URL and backup domains:
-   ```kotlin
-   private val workerEndpoints = listOf(
-       "https://api.yourdomain.com",
-       "https://asanvpn-worker.yoursubdomain.workers.dev",
-       "https://backup-api.yourdomain.com"
-   )
-   ```
-4. Build the APK:
-   - In Android Studio: **Build -> Build Bundle(s) / APK(s) -> Build APK(s)**
-   - Or via CLI:
+### تنظیم پروژه:
+1. پوشه `android/` را در Android Studio باز کنید.
+2. فایل `android/app/src/main/java/com/asanvpn/app/data/VpnRepository.kt` را بررسی کرده و آدرس سرورهای واسط (Endpoints) را در صورت نیاز به‌روزرسانی کنید.
+3. بیلد نسخه نهایی (Release APK):
+   - از منوی Android Studio: **Build -> Build Bundle(s) / APK(s) -> Build APK(s)**
+   - یا از خط فرمان:
      ```bash
      cd android
      ./gradlew assembleRelease
      ```
 
-### Testing the User Flow:
-1. Create a PIN in Telegram or CLI:
-   `/new HajReza https://your-panel.com/sub/token123 30`
-2. You will receive a 4-digit code (e.g. `5812`).
-3. Send the APK to the user.
-4. On first launch, the user types `5812` on the giant keypad.
-5. The app locks to their phone and presents the giant **روشن / خاموش** button!
+### تست جریان کار کاربر:
+1. یک پین ۸ رقمی در ربات تلگرام یا داشبورد وب بسازید.
+2. فایل APK را برای کاربر ارسال کنید.
+3. کاربر در اولین ورود پین ۸ رقمی خود را وارد می‌کند.
+4. برنامه روی دستگاه کاربر قفل شده و دکمه بزرگ **اتصال** آماده استفاده است.

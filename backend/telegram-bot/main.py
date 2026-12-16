@@ -1,10 +1,12 @@
 import os
 import re
 import io
+import html
 import random
 import asyncio
 import logging
 import time
+from urllib.parse import urlsplit
 import aiosqlite
 import qrcode
 from datetime import datetime
@@ -20,6 +22,7 @@ from telegram import (
     MenuButtonCommands
 )
 from telegram.constants import ParseMode
+from telegram.error import BadRequest
 from telegram.ext import (
     Application,
     CommandHandler,
@@ -140,7 +143,8 @@ async def start_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 video=video_file_id,
                 caption=welcome_text,
                 parse_mode=ParseMode.HTML,
-                reply_markup=inline_kb
+                reply_markup=inline_kb,
+                supports_streaming=True
             )
             video_sent = True
         except Exception as e:
@@ -156,7 +160,8 @@ async def start_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     video=vf,
                     caption=welcome_text,
                     parse_mode=ParseMode.HTML,
-                    reply_markup=inline_kb
+                    reply_markup=inline_kb,
+                    supports_streaming=True
                 )
             video_sent = True
             if sent_msg.video:
@@ -205,9 +210,9 @@ async def show_plans_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.callback_query.edit_message_text(msg)
         return
 
-    plans = await db.get_plans(active_only=True)
+    all_plans = await db.get_plans(active_only=True)
     back_kb = InlineKeyboardMarkup([[InlineKeyboardButton("🔙 بازگشت به منوی اصلی", callback_data="back_to_home")]])
-    if not plans:
+    if not all_plans:
         msg = "❌ در حال حاضر هیچ پلنی فعال نیست. لطفاً بعداً بررسی نمایید."
         if update.message:
             await update.message.reply_text(msg, reply_markup=back_kb)
@@ -215,16 +220,31 @@ async def show_plans_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.callback_query.edit_message_text(msg, reply_markup=back_kb)
         return
 
+    normal_rate = int(await db.get_setting("normal_price_per_gb", "5000") or 5000)
+    vip_rate = int(await db.get_setting("vip_price_per_gb", "7000") or 7000)
+
+    vip_plans = [p for p in all_plans if (p.get("tier") or "normal") == "vip"]
+    normal_plans = [p for p in all_plans if (p.get("tier") or "normal") == "normal"]
+    unlimited_plans = [p for p in all_plans if (p.get("tier") or "normal") == "unlimited"]
+
+    has_volume = bool(vip_plans or normal_plans)
+    unl_price = unlimited_plans[0]["price_toman"] if unlimited_plans else 350000
+
     text = (
-        "🛍️ <b>لیست پلن‌های اشتراک آسان وی‌پی‌ان:</b>\n\n"
-        "تمامی پلن‌ها شامل سرورهای اختصاصی VIP، پینگ پایین و ضمانت پایداری هستند. "
-        "پلن مورد نظر خود را انتخاب فرمایید:"
+        "🛍️ <b>انتخاب مدل اشتراک آسان وی‌پی‌ان:</b>\n\n"
+        "📊 <b>۱. اشتراک حجمی (عادی و VIP):</b>\n"
+        f"• ⚡ عادی: هر گیگ {normal_rate:,} تومان (اتصال هوشمند)\n"
+        f"• 👑 \u200F<b>اشتراک VIP:</b> هر گیگ {vip_rate:,} تومان (پنل‌های اختصاصی باکیفیت، حجم مصرفی داخلی محسوب می‌شود)\n\n"
+        "♾️ <b>۲. اشتراک نامحدود دو کاربره:</b>\n"
+        f"• ۱ ماهه بدون محدودیت حجم برای ۲ دستگاه همزمان — <b>{unl_price:,} تومان</b>\n"
+        "  <i>(تضمینی برای اتصال وجود ندارد و تا زمانی که شبکه داخلی اتصال به خارج کشور باز داشته باشد وصل باقی می‌ماند)</i>\n\n"
+        "لطفاً مدل اشتراک مورد نظر خود را انتخاب فرمایید:"
     )
 
     user = update.effective_user or (update.callback_query and update.callback_query.from_user)
-    user_id = user.id if user else 0
-    has_claimed = await db.has_claimed_test(user_id) if user_id else False
-    has_paid = await db.has_paid_order(user_id) if user_id else False
+    uid = user.id if user else 0
+    has_claimed = await db.has_claimed_test(uid) if uid else False
+    has_paid = await db.has_paid_order(uid) if uid else False
 
     keyboard = []
     if not has_claimed and not has_paid:
@@ -232,12 +252,28 @@ async def show_plans_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
             InlineKeyboardButton("🎁 دریافت ۱ بار اشتراک تست رایگان (۱ گیگ)", callback_data="claim_free_test", style="danger")
         ])
 
-    styles = ["danger", "primary"]
-    for idx, plan in enumerate(plans):
-        st = styles[idx % len(styles)]
-        price_fa = f"{plan['price_toman']:,}"
-        btn_text = f"⚡ {plan['title']} — {price_fa} تومان (۲ کاربر)"
-        keyboard.append([InlineKeyboardButton(btn_text, callback_data=f"buy_plan:{plan['id']}", style=st)])
+    if has_volume:
+        keyboard.append([
+            InlineKeyboardButton("📊 اشتراک حجمی (عادی و VIP)", callback_data="buy_model:volume", style="primary")
+        ])
+    if len(unlimited_plans) == 1:
+        up = unlimited_plans[0]
+        keyboard.append([
+            InlineKeyboardButton(
+                f"♾️ اشتراک نامحدود دو کاربره ({up['price_toman']:,} تومان / ماه)",
+                callback_data=f"buy_plan:{up['id']}",
+                style="danger"
+            )
+        ])
+    elif len(unlimited_plans) > 1:
+        for up in unlimited_plans:
+            keyboard.append([
+                InlineKeyboardButton(
+                    f"♾️ {up['title']} — {up['price_toman']:,} تومان",
+                    callback_data=f"buy_plan:{up['id']}",
+                    style="danger"
+                )
+            ])
     keyboard.append([InlineKeyboardButton("🔙 بازگشت به منوی اصلی", callback_data="back_to_home", style="primary")])
 
     reply_markup = InlineKeyboardMarkup(keyboard)
@@ -245,6 +281,88 @@ async def show_plans_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(text, reply_markup=reply_markup, parse_mode=ParseMode.HTML)
     elif update.callback_query:
         await update.callback_query.edit_message_text(text, reply_markup=reply_markup, parse_mode=ParseMode.HTML)
+
+async def show_volume_tiers_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+
+    normal_rate = int(await db.get_setting("normal_price_per_gb", "5000") or 5000)
+    vip_rate = int(await db.get_setting("vip_price_per_gb", "7000") or 7000)
+
+    vip_plans = await db.get_plans(active_only=True, tier="vip")
+    normal_plans = await db.get_plans(active_only=True, tier="normal")
+
+    text = (
+        "📊 <b>اشتراک حجمی — انتخاب سطح سرویس:</b>\n\n"
+        f"👑 \u200F<b>اشتراک VIP — هر گیگ {vip_rate:,} تومان</b>\n"
+        "• دسترسی اختصاصی به پنل‌های پرسرعت و باکیفیت VIP تاییدشده توسط مدیریت\n"
+        "• مناسب ترید، بازی، کلاب‌هاوس، هوش مصنوعی و استفاده سنگین (حجم مصرفی داخلی محسوب می‌شود)\n\n"
+        f"⚡ <b>اشتراک عادی — هر گیگ {normal_rate:,} تومان</b>\n"
+        "• اتصال هوشمند و خودکار از بالاترین اولویت\n"
+        "• اقتصادی، پایدار و پرسرعت برای استفاده روزمره\n\n"
+        "لطفاً نوع اشتراک حجمی خود را انتخاب فرمایید:"
+    )
+
+    keyboard = []
+    if vip_plans:
+        keyboard.append([
+            InlineKeyboardButton(f"👑 اشتراک حجمی VIP (گیگی {vip_rate:,} تومان)", callback_data="buy_tier:vip", style="danger")
+        ])
+    if normal_plans:
+        keyboard.append([
+            InlineKeyboardButton(f"⚡ اشتراک حجمی عادی (گیگی {normal_rate:,} تومان)", callback_data="buy_tier:normal", style="primary")
+        ])
+    keyboard.append([InlineKeyboardButton("🔙 بازگشت به انتخاب مدل اشتراک", callback_data="buy_new_plan")])
+    keyboard.append([InlineKeyboardButton("🏠 منوی اصلی", callback_data="back_to_home")])
+
+    await query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode=ParseMode.HTML)
+
+async def show_tier_plans_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+
+    tier = query.data.split(":")[1]
+    norm_tier = "vip" if tier == "vip" else "normal"
+    plans = await db.get_plans(active_only=True, tier=norm_tier)
+
+    if not plans:
+        await query.edit_message_text(
+            "❌ در حال حاضر پلن فعالی در این دسته وجود ندارد.",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔙 بازگشت به انتخاب نوع اشتراک", callback_data="buy_new_plan")]])
+        )
+        return
+
+    normal_rate = int(await db.get_setting("normal_price_per_gb", "5000") or 5000)
+    vip_rate = int(await db.get_setting("vip_price_per_gb", "7000") or 7000)
+
+    if norm_tier == "vip":
+        text = (
+            "👑 \u200F<b>لیست پلن‌های اشتراک VIP</b>\n\n"
+            f"💎 تعرفه هر گیگابایت: <b>{vip_rate:,} تومان</b>\n"
+            "🚀 دسترسی مستقیم به پنل‌های باکیفیت و پرسرعت VIP انتخاب‌شده توسط مدیریت (حجم مصرفی داخلی محسوب می‌شود).\n\n"
+            "بسته مورد نظر خود را انتخاب نمایید:"
+        )
+    else:
+        text = (
+            "⚡ <b>لیست پلن‌های اشتراک عادی</b>\n\n"
+            f"💎 تعرفه هر گیگابایت: <b>{normal_rate:,} تومان</b>\n"
+            "🛡️ اتصال هوشمند خودکار از بالاترین اولویت.\n\n"
+            "بسته مورد نظر خود را انتخاب نمایید:"
+        )
+
+    keyboard = []
+    styles = ["danger", "primary"] if norm_tier == "vip" else ["primary", "danger"]
+    prefix_icon = "👑" if norm_tier == "vip" else "⚡"
+    for idx, plan in enumerate(plans):
+        st = styles[idx % len(styles)]
+        price_fa = f"{plan['price_toman']:,}"
+        btn_text = f"{prefix_icon} {plan['title']} — {price_fa} تومان (۲ کاربر)"
+        keyboard.append([InlineKeyboardButton(btn_text, callback_data=f"buy_plan:{plan['id']}", style=st)])
+
+    keyboard.append([InlineKeyboardButton("🔙 بازگشت به انتخاب نوع حجمی (عادی / VIP)", callback_data="buy_model:volume")])
+    keyboard.append([InlineKeyboardButton("🏠 منوی اصلی", callback_data="back_to_home")])
+
+    await query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode=ParseMode.HTML)
 
 async def create_and_send_checkout_invoice(context: ContextTypes.DEFAULT_TYPE, query, plan_id: str, order_type: str = "new", target_pin: str = None):
     plan = await db.get_plan_by_id(plan_id)
@@ -336,11 +454,25 @@ async def create_and_send_checkout_invoice(context: ContextTypes.DEFAULT_TYPE, q
     )
 
     traffic_display = "نامحدود" if plan["traffic_gb"] == 0 else f"{plan['traffic_gb']} گیگابایت"
+    raw_plan_tier = (plan.get("tier") or "normal").lower()
+    if raw_plan_tier == "vip":
+        plan_tier = "vip"
+        tier_label = "👑 VIP (پنل‌های اختصاصی باکیفیت)"
+        back_cb = "buy_tier:vip"
+    elif raw_plan_tier == "unlimited":
+        plan_tier = "unlimited"
+        tier_label = "♾️ نامحدود دو کاربره (ماهیانه)"
+        back_cb = "buy_new_plan"
+    else:
+        plan_tier = "normal"
+        tier_label = "⚡ عادی (هوشمند آبشاری)"
+        back_cb = "buy_tier:normal"
     type_title = "تمدید و شارژ اشتراک" if order_type == "renew" else "خرید اشتراک جدید"
     target_info = f"\n🔑 <b>کد اشتراک هدف:</b> <code>{target_pin}</code> (شارژ تجمعی)" if target_pin else ""
 
     msg_text = (
         f"🧾 <b>پیش‌فاکتور {type_title}</b>\n\n"
+        f"🏷️ <b>نوع اشتراک:</b> {tier_label}\n"
         f"📦 <b>پلن:</b> {plan['title']}\n"
         f"⏳ <b>مدت اعتبار:</b> {plan['days']} روز\n"
         f"📊 <b>ترافیک:</b> {traffic_display}\n"
@@ -352,7 +484,7 @@ async def create_and_send_checkout_invoice(context: ContextTypes.DEFAULT_TYPE, q
     pay_keyboard = InlineKeyboardMarkup([
         [InlineKeyboardButton("💳 پرداخت آنلاین (هوش‌پی)", url=payment_url)],
         [InlineKeyboardButton("🔄 بررسی وضعیت و اعمال اشتراک", callback_data=f"verify_order:{uid}")],
-        [InlineKeyboardButton("🔙 بازگشت به پلن‌ها", callback_data="back_to_plans"), InlineKeyboardButton("🔄 منوی اصلی", callback_data="back_to_home")]
+        [InlineKeyboardButton("🔙 بازگشت به پلن‌ها", callback_data=back_cb), InlineKeyboardButton("🔄 منوی اصلی", callback_data="back_to_home")]
     ])
 
     await loading_msg.edit_text(msg_text, reply_markup=pay_keyboard, parse_mode=ParseMode.HTML)
@@ -381,13 +513,27 @@ async def plan_selected_callback(update: Update, context: ContextTypes.DEFAULT_T
         if active_user_data and exp > now:
             has_active_plan = True
 
-    # If user has an active plan, ASK them whether to extend or buy a new one!
-    if has_active_plan and active_user_data:
+    # If user has an active plan of the SAME tier, ASK whether to extend or buy a new one
+    raw_plan_tier = (plan.get("tier") or "normal").lower()
+    plan_tier = raw_plan_tier if raw_plan_tier in ("vip", "unlimited") else "normal"
+    if active_user_data:
+        if (active_user_data.get("subscription_tier") or "").lower() == "vip":
+            active_tier = "vip"
+        elif int(active_user_data.get("traffic_total_bytes") or 0) == 0 and int(active_user_data.get("traffic_remaining_bytes") or 0) < 0:
+            active_tier = "unlimited"
+        else:
+            active_tier = "normal"
+    else:
+        active_tier = "normal"
+
+    if has_active_plan and active_user_data and active_tier == plan_tier:
         now = int(time.time())
         exp = active_user_data.get("expires_at", now)
         rem_days = max(1, (exp - now) // 86400)
         exp_date_str = time.strftime('%Y-%m-%d', time.localtime(exp))
         price_fa = f"{plan['price_toman']:,}"
+        traffic_desc = "حجم نامحدود" if plan["traffic_gb"] == 0 else f"حجم ({plan['traffic_gb']}GB)"
+        back_cb = "buy_new_plan" if plan_tier == "unlimited" else f"buy_tier:{plan_tier}"
 
         ask_text = (
             "🔔 <b>اشتراک فعال شناسایی شد!</b>\n\n"
@@ -397,7 +543,7 @@ async def plan_selected_callback(update: Update, context: ContextTypes.DEFAULT_T
             f"📦 <b>پلن انتخابی جدید:</b> {plan['title']} ({price_fa} تومان)\n\n"
             "لطفاً مشخص فرمایید که مایلید این پلن چگونه اعمال گردد؟\n\n"
             "🔄 <b>تمدید و شارژ اشتراک فعلی:</b>\n"
-            f"حجم ({plan['traffic_gb']}GB) و روزها ({plan['days']} روز) به همین کد <code>{latest_pin}</code> اضافه می‌شود (حجم فعلی نمی‌سوزد و نیازی به تغییر کد در برنامه نیست).\n\n"
+            f"{traffic_desc} و روزها ({plan['days']} روز) به همین کد <code>{latest_pin}</code> اضافه می‌شود (حجم فعلی نمی‌سوزد و نیازی به تغییر کد در برنامه نیست).\n\n"
             "➕ <b>دریافت اشتراک کاملاً جدید:</b>\n"
             "یک کد اختصاصی ۱۰ رقمی مجزا و مستقل برای شما صادر خواهد شد."
         )
@@ -405,7 +551,7 @@ async def plan_selected_callback(update: Update, context: ContextTypes.DEFAULT_T
         ask_keyboard = InlineKeyboardMarkup([
             [InlineKeyboardButton("🟠 تمدید و شارژ اشتراک فعلی", callback_data=f"choose_plan_action:renew:{plan_id}:{latest_pin}")],
             [InlineKeyboardButton("🟡 دریافت اشتراک جدید (۲ دستگاه مجزا)", callback_data=f"choose_plan_action:new:{plan_id}")],
-            [InlineKeyboardButton("🔙 بازگشت به پلن‌ها", callback_data="back_to_plans"), InlineKeyboardButton("🔄 منوی اصلی", callback_data="back_to_home")]
+            [InlineKeyboardButton("🔙 بازگشت به پلن‌ها", callback_data=back_cb), InlineKeyboardButton("🔄 منوی اصلی", callback_data="back_to_home")]
         ])
 
         await query.edit_message_text(ask_text, reply_markup=ask_keyboard, parse_mode=ParseMode.HTML)
@@ -516,6 +662,16 @@ async def handle_renew_pin_input(update_or_query, context: ContextTypes.DEFAULT_
     else:
         status_str = "🔴 منقضی شده"
 
+    if (user_record.get("subscription_tier") or "").lower() == "vip":
+        pin_tier = "vip"
+        tier_badge = "👑 VIP"
+    elif int(user_record.get("traffic_total_bytes") or 0) == 0 and int(user_record.get("traffic_remaining_bytes") or 0) < 0:
+        pin_tier = "unlimited"
+        tier_badge = "♾️ نامحدود دو کاربره"
+    else:
+        pin_tier = "normal"
+        tier_badge = "⚡ عادی"
+
     text = (
         "👤 <b>اطلاعات اشتراک شما جهت تمدید:</b>\n"
         "✦ ━━━━━━━━━━━━━━━━━ ✦\n\n"
@@ -524,12 +680,15 @@ async def handle_renew_pin_input(update_or_query, context: ContextTypes.DEFAULT_
         "👆 <b>(کافیست یک‌بار روی کد بالا ضربه بزنید تا کپی شود)</b>\n\n"
         f"🚀 <a href=\"https://asanvpn-worker.hi-deploy.workers.dev/open?pin={pin}\"><b>کلیک کنید تا برنامه آسان وی‌پی‌ان خودکار باز و فعال شود</b></a>\n\n"
         f"🏷️ <b>نام اکانت:</b> {user_record.get('name', 'کاربر آسان وی‌پی‌ان')}\n"
+        f"💎 <b>نوع اشتراک:</b> {tier_badge}\n"
         f"⏱️ <b>وضعیت کنونی:</b> {status_str}\n"
         "✦ ━━━━━━━━━━━━━━━━━ ✦\n\n"
         "بسته تمدید مورد نظر خود را انتخاب فرمایید:"
     )
 
-    plans = await db.get_plans(active_only=True)
+    plans = await db.get_plans(active_only=True, tier=pin_tier)
+    if not plans:
+        plans = await db.get_plans(active_only=True)
     keyboard = [
         [InlineKeyboardButton("🚀 اتصال و فعال‌سازی مستقیم در برنامه", url=f"https://asanvpn-worker.hi-deploy.workers.dev/open?pin={pin}")]
     ]
@@ -684,13 +843,25 @@ async def fulfill_paid_order(context: ContextTypes.DEFAULT_TYPE, order: dict, tr
         return True
 
     else:
-        # Create user via Cloudflare Worker & remote panels with exact traffic_gb and days
-        user_name = f"Telegram @{telegram_id}"
+        # Create user via Worker & remote panels with exact traffic_gb, days, and tier ('normal', 'vip', or 'unlimited')
+        raw_tier = (plan.get("tier") or "normal").lower() if plan else "normal"
+        plan_tier = raw_tier if raw_tier in ("vip", "unlimited") else "normal"
+        if raw_tier == "unlimited" or traffic_gb == 0:
+            tier_label = "♾️ نامحدود دو کاربره"
+        elif plan_tier == "vip":
+            tier_label = "👑 VIP"
+        else:
+            tier_label = "⚡ عادی"
+        traffic_disp = "نامحدود (بدون محدودیت حجم)" if traffic_gb == 0 else f"{traffic_gb} گیگابایت"
         created_user = await worker.create_user(
-            name=user_name,
+            name="",
             days=days,
             traffic_gb=traffic_gb,
-            max_devices=max_devices
+            max_devices=max_devices,
+            telegram_id=telegram_id,
+            subscription_tier=plan_tier,
+            source="telegram",
+            idempotency_key=f"tg_order_{uid}",
         )
 
         if not created_user or not created_user.get("pin"):
@@ -709,7 +880,7 @@ async def fulfill_paid_order(context: ContextTypes.DEFAULT_TYPE, order: dict, tr
                 f"👉  <code>{pin}</code>  👈\n\n"
                 "👆 <i>(برای کپی کردن، کافیست روی کد بالا ضربه بزنید)</i>\n\n"
                 f"🚀 <a href=\"https://asanvpn-worker.hi-deploy.workers.dev/open?pin={pin}\"><b>کلیک کنید تا اپلیکیشن آسان وی‌پی‌ان خودکار باز و فعال شود</b></a>\n\n"
-                f"📊 <b>حجم ترافیک:</b> {traffic_gb} گیگابایت\n"
+                f"📊 <b>حجم ترافیک:</b> {traffic_disp} ({tier_label})\n"
                 f"⏳ <b>مدت اعتبار:</b> {days} روز\n\n"
                 "📱 <b>راهنمای اتصال سریع:</b>\n"
                 "۱. دکمه «اتصال و فعال‌سازی مستقیم در برنامه» زیر را لمس نمایید تا برنامه خودکار باز شود.\n"
@@ -725,7 +896,7 @@ async def fulfill_paid_order(context: ContextTypes.DEFAULT_TYPE, order: dict, tr
                 f"👉  <code>{pin}</code>  👈\n\n"
                 "👆 <i>(برای کپی کردن، کافیست روی کد بالا ضربه بزنید)</i>\n\n"
                 f"🚀 <a href=\"https://asanvpn-worker.hi-deploy.workers.dev/open?pin={pin}\"><b>کلیک کنید تا اپلیکیشن آسان وی‌پی‌ان خودکار باز و فعال شود</b></a>\n\n"
-                f"📊 <b>حجم ترافیک:</b> {traffic_gb} گیگابایت\n"
+                f"📊 <b>حجم ترافیک:</b> {traffic_disp} ({tier_label})\n"
                 f"⏳ <b>مدت اعتبار:</b> {days} روز\n\n"
                 "📱 <b>راهنمای اتصال سریع:</b>\n"
                 "۱. دکمه «اتصال و فعال‌سازی مستقیم در برنامه» زیر را لمس نمایید تا برنامه خودکار باز شود.\n"
@@ -762,10 +933,10 @@ async def fulfill_paid_order(context: ContextTypes.DEFAULT_TYPE, order: dict, tr
             admin_alert = (
                 "🔔 <b>#خرید_جدید</b>\n\n"
                 f"👤 <b>کاربر:</b> <code>{telegram_id}</code>\n"
-                f"📦 <b>پلن:</b> {plan_title}\n"
+                f"📦 <b>پلن:</b> {plan_title} ({tier_label})\n"
                 f"💰 <b>مبلغ:</b> {order['amount_toman']:,} تومان\n"
                 f"🔑 <b>کد اختصاصی صادر شده:</b> <code>{pin}</code>\n"
-                f"📊 <b>حجم اختصاص داده شده:</b> {traffic_gb} گیگابایت\n"
+                f"📊 <b>حجم اختصاص داده شده:</b> {traffic_disp}\n"
                 f"🧾 <b>شناسه پیگیری:</b> <code>{tracking_code}</code>"
             )
             await notify_admins(context, admin_alert, exclude_id=telegram_id)
@@ -869,132 +1040,432 @@ async def show_admin_dashboard(update: Update, context: ContextTypes.DEFAULT_TYP
 
 # ----------------- ADMIN PANEL PRIORITY & HEALTH -----------------
 
-async def admin_panels_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    user_id = update.effective_user.id
-    if not is_admin(user_id):
-        return
+_PANEL_PRIORITY_BADGES = {1: "🥇", 2: "🥈", 3: "🥉"}
+_PERSIAN_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 
+
+def _fa_num(val) -> str:
+    return str(val).translate(_PERSIAN_DIGITS)
+
+
+def _priority_badge(pos: int) -> str:
+    return _PANEL_PRIORITY_BADGES.get(pos, f"#{_fa_num(pos)}")
+
+
+def _panel_short_title(panel: dict) -> str:
+    p_id = str(panel.get("id") or "").lower()
+    p_type = str(panel.get("type") or "").lower()
+    raw_name = str(panel.get("name") or "").strip()
+    if "applemarket" in p_id:
+        return "اپل‌مارکت"
+    if "3xui" in p_type or "3x-ui" in raw_name.lower():
+        return "پنل ۳X-UI"
+    if "pasarguard" in p_type or "پاسارگاد" in raw_name:
+        return "پاسارگاد"
+    if "goguard" in p_type or "گوگارد" in raw_name:
+        return "گوگارد"
+    if "solidlayer" in p_type or "سولیدلیر" in raw_name:
+        return "سولیدلیر"
+    cleaned = re.sub(r"\s*\([^)]*\)", "", raw_name).strip()
+    return (cleaned or raw_name or p_id or "پنل")[:18]
+
+
+def _panel_type_label(p_type: str) -> str:
+    t = str(p_type or "").lower()
+    if t == "3xui":
+        return "۳X-UI"
+    if t == "pasarguard":
+        return "PasarGuard"
+    if t == "goguard":
+        return "GoGuard Core"
+    if t == "solidlayer":
+        return "SolidLayer"
+    return t.upper() if t else "نامشخص"
+
+
+def _panel_host_label(url: str) -> str:
+    raw = str(url or "").strip()
+    if not raw:
+        return "نامشخص"
+    try:
+        parsed = urlsplit(raw)
+        if parsed.netloc:
+            return parsed.netloc
+    except Exception:
+        pass
+    return raw[:36]
+
+
+def _panel_tiers_summary(panel: dict) -> str:
+    normal_on = panel.get("normalEnabled", True) is not False
+    vip_on = bool(panel.get("vipEnabled", False))
+    unlim_on = bool(panel.get("unlimitedEnabled", False))
+    if not (normal_on or vip_on or unlim_on):
+        return "🔴 غیرفعال در همه اشتراک‌ها"
+    parts = [
+        f"{'🟢' if normal_on else '⚪'} عادی",
+        f"{'🟢' if vip_on else '⚪'} VIP",
+        f"{'🟢' if unlim_on else '⚪'} نامحدود",
+    ]
+    return "  •  ".join(parts)
+
+
+def _sort_panels_deterministically(panels: list) -> list:
+    indexed = list(enumerate(panels or []))
+    indexed.sort(key=lambda pair: (int(pair[1].get("priority") or 99), pair[0]))
+    return [pair[1] for pair in indexed]
+
+
+async def _safe_send_or_edit(update: Update, text: str, markup: InlineKeyboardMarkup):
     query = update.callback_query
     if query:
-        await query.answer()
-
-    panels = await worker.get_panels()
-    if not panels:
-        text = "❌ <b>ارتباط با ورکر برقرار نشد یا هیچ پنلی تعریف نشده است.</b>"
-        kb = InlineKeyboardMarkup([[InlineKeyboardButton("🔙 بازگشت به پنل مدیریت", callback_data="admin_dashboard")]])
-        if query:
-            await query.edit_message_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
-        else:
-            await update.effective_message.reply_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
-        return
-
-    # Sort ascending by priority
-    panels.sort(key=lambda p: (p.get("priority") or 99))
-
-    text = (
-        "🌐 <b>مدیریت، سلامت و اولویت‌بندی پنل‌های پروکسی</b> 🛡️⚡\n\n"
-        "<blockquote>💡 <b>سیستم آبشاری خودکار (Priority Waterfall):</b>\n"
-        "اپلیکیشن کاربر ابتدا کانفیگ‌های پنل با اولویت ۱ را با تاخیر واقعی (Real Delay) تست می‌کند و در صورت پاسخ‌گویی متصل می‌شود. "
-        "فقط در صورت قطعی کامل پنل اول، به ترتیب سراغ پنل‌های بعدی می‌رود.</blockquote>\n\n"
-        "📋 <b>لیست پنل‌ها به ترتیب اولویت اتصال:</b>\n\n"
-    )
-
-    keyboard = []
-    priority_emojis = {1: "🥇", 2: "🥈", 3: "🥉"}
-
-    for p in panels:
-        p_id = p.get("id", "")
-        p_name = p.get("name", "نامشخص")
-        p_prio = p.get("priority", 99)
-        p_type = p.get("type", "نامشخص")
-        p_enabled = p.get("enabled", True)
-
-        badge = priority_emojis.get(p_prio, f"#{p_prio}")
-        status_str = "🟢 فعال" if p_enabled else "🔴 غیرفعال"
-
-        text += (
-            f"━━━━━━━━━━━━━━━━━━━\n"
-            f"{badge} <b>{p_name}</b> ({p_type})\n"
-            f"🔹 <b>اولویت اتصال:</b> {p_prio}\n"
-            f"🔹 <b>وضعیت:</b> {status_str}\n"
-            f"🔹 <b>آدرس سرور:</b> <code>{p.get('url', '')}</code>\n"
-        )
-
-        row = []
-        if p_prio > 1:
-            row.append(InlineKeyboardButton(f"⬆️ ارتقا ({p_name})", callback_data=f"prio_up:{p_id}"))
-        row.append(InlineKeyboardButton(f"⬇️ تنزل ({p_name})", callback_data=f"prio_down:{p_id}"))
-        row.append(InlineKeyboardButton(f"⚡ تست پینگ ({p_name})", callback_data=f"test_pnl:{p_id}"))
-        keyboard.append(row)
-
-    keyboard.append([
-        InlineKeyboardButton("🔄 بروزرسانی و استعلام مجدد", callback_data="admin_panels_menu"),
-        InlineKeyboardButton("🔙 بازگشت به پنل مدیریت", callback_data="admin_dashboard")
-    ])
-
-    markup = InlineKeyboardMarkup(keyboard)
-    if query:
-        await query.edit_message_text(text, reply_markup=markup, parse_mode=ParseMode.HTML)
+        try:
+            await query.edit_message_text(text, reply_markup=markup, parse_mode=ParseMode.HTML)
+        except BadRequest as e:
+            if "message is not modified" not in str(e).lower():
+                raise
     else:
         await update.effective_message.reply_text(text, reply_markup=markup, parse_mode=ParseMode.HTML)
 
-async def admin_change_panel_priority(update: Update, context: ContextTypes.DEFAULT_TYPE, panel_id: str, direction: str):
+
+def _format_ping_badge(res: dict) -> str:
+    if not res:
+        return "❓ نامشخص"
+    if res.get("ok"):
+        lat = res.get("latency_ms")
+        if lat is None:
+            lat = res.get("latency")
+        lat_txt = f"{_fa_num(lat)}ms" if lat is not None else "متصل"
+        return f"🟢 آنلاین ({lat_txt})"
+    return "🔴 خطای اتصال"
+
+
+async def admin_panels_menu(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    ping_results: dict = None,
+):
     user_id = update.effective_user.id
     if not is_admin(user_id):
         return
 
     query = update.callback_query
-    panels = await worker.get_panels()
-    target = next((p for p in panels if p.get("id") == panel_id), None)
-    if not target:
-        if query:
-            await query.answer("پنل مورد نظر یافت نشد!", show_alert=True)
-        return
-
-    curr_prio = target.get("priority", 99)
-    new_prio = max(1, curr_prio - 1) if direction == "up" else curr_prio + 1
-
-    if new_prio == curr_prio:
-        if query:
-            await query.answer("اولویت تغییری نکرد.", show_alert=False)
-        return
-
-    # Check if another panel holds new_prio, swap them
-    other = next((p for p in panels if p.get("priority") == new_prio and p.get("id") != panel_id), None)
-    if other:
-        other["priority"] = curr_prio
-        await worker.save_panel(other)
-
-    target["priority"] = new_prio
-    await worker.save_panel(target)
-
     if query:
-        await query.answer(f"✅ اولویت {target.get('name')} به {new_prio} تنظیم شد.", show_alert=False)
+        try:
+            await query.answer()
+        except Exception:
+            pass
+
+    panels = await worker.get_panels()
+    if not panels:
+        text = "❌ <b>ارتباط با سرور برقرار نشد یا هیچ پنلی تعریف نشده است.</b>"
+        kb = InlineKeyboardMarkup([[InlineKeyboardButton("🔙 بازگشت به پنل مدیریت", callback_data="admin_dashboard")]])
+        await _safe_send_or_edit(update, text, kb)
+        return
+
+    panels = _sort_panels_deterministically(panels)
+    raw_prios = [int(p.get("priority") or 99) for p in panels]
+    has_duplicate_prios = len(set(raw_prios)) < len(raw_prios)
+
+    lines = [
+        "🌐 <b>مدیریت و اولویت‌بندی پنل‌ها</b>\n",
+        "<blockquote>💡 اپلیکیشن ابتدا سرورهای <b>اولویت ۱</b> را متصل می‌کند و در صورت اختلال به ترتیب سراغ اولویت‌های بعدی می‌رود.</blockquote>\n",
+    ]
+    if has_duplicate_prios:
+        lines.append("⚠️ <i>توجه: برخی پنل‌ها اولویت یکسان دارند. برای چینش دقیق دکمه «✨ یکدست‌سازی» را بزنید.</i>\n")
+
+    keyboard = []
+    for idx, p in enumerate(panels, start=1):
+        p_id = str(p.get("id") or "")
+        short_title = html.escape(_panel_short_title(p))
+        p_prio = int(p.get("priority") or idx)
+        type_lbl = html.escape(_panel_type_label(p.get("type", "")))
+        host_lbl = html.escape(_panel_host_label(p.get("url", "")))
+        badge = _priority_badge(idx)
+        prio_note = f" (ثبت‌شده: {_fa_num(p_prio)})" if p_prio != idx else ""
+        sync_lbl = "🟢 فعال" if p.get("autoSync", True) else "⏸ متوقف"
+
+        lines.append(
+            f"━━━━━━━━━━━━━━━━\n"
+            f"{badge} <b>جایگاه {_fa_num(idx)} — {short_title}</b>{prio_note}\n"
+            f"▪️ هسته: <b>{type_lbl}</b>  |  سینک: {sync_lbl}\n"
+            f"▪️ اشتراک: {_panel_tiers_summary(p)}\n"
+            f"▪️ میزبان: <code>{host_lbl}</code>\n"
+        )
+        if ping_results and p_id in ping_results:
+            lines.append(f"▪️ وضعیت پینگ: {_format_ping_badge(ping_results[p_id])}\n")
+
+        keyboard.append([
+            InlineKeyboardButton(
+                f"{badge} جایگاه {_fa_num(idx)} | {short_title} ⚙️",
+                callback_data=f"pnl_open:{p_id}",
+            )
+        ])
+
+    lines.append("\n👇 <b>برای تغییر اولویت، تنظیم دسترسی یا تست، پنل را لمس کنید:</b>")
+
+    if has_duplicate_prios:
+        keyboard.append([
+            InlineKeyboardButton("✨ یکدست‌سازی اولویت‌ها (۱ تا N)", callback_data="pnl_normalize")
+        ])
+
+    keyboard.append([
+        InlineKeyboardButton("⚡ تست همه پنل‌ها", callback_data="pnl_test_all"),
+        InlineKeyboardButton("🔄 بروزرسانی لیست", callback_data="admin_panels_menu"),
+    ])
+    keyboard.append([
+        InlineKeyboardButton("🔙 بازگشت به پنل مدیریت", callback_data="admin_dashboard"),
+    ])
+
+    await _safe_send_or_edit(update, "".join(lines), InlineKeyboardMarkup(keyboard))
+
+
+async def admin_panel_detail(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    panel_id: str,
+    status_banner: str = "",
+):
+    user_id = update.effective_user.id
+    if not is_admin(user_id):
+        return
+
+    panels = _sort_panels_deterministically(await worker.get_panels())
+    idx = next((i for i, p in enumerate(panels) if str(p.get("id")) == panel_id), None)
+    if idx is None:
+        if update.callback_query:
+            await update.callback_query.answer("❌ پنل مورد نظر یافت نشد!", show_alert=True)
+        await admin_panels_menu(update, context)
+        return
+
+    total = len(panels)
+    target = panels[idx]
+    pos = idx + 1
+    p_prio = int(target.get("priority") or pos)
+    short_title = html.escape(_panel_short_title(target))
+    raw_name = html.escape(str(target.get("name") or short_title))
+    type_lbl = html.escape(_panel_type_label(target.get("type", "")))
+    host_lbl = html.escape(_panel_host_label(target.get("url", "")))
+    normal_on = target.get("normalEnabled", True) is not False
+    vip_on = bool(target.get("vipEnabled", False))
+    unlim_on = bool(target.get("unlimitedEnabled", False))
+    auto_sync = target.get("autoSync", True) is not False
+
+    banner_block = f"<blockquote>{html.escape(status_banner)}</blockquote>\n\n" if status_banner else ""
+    prio_warning = f" ⚠️ <i>(کد ثبت‌شده فعلی: {_fa_num(p_prio)})</i>" if p_prio != pos else ""
+
+    text = (
+        f"⚙️ <b>تنظیمات پنل: {short_title}</b>\n\n"
+        f"{banner_block}"
+        f"🔹 <b>نام کامل:</b> {raw_name}\n"
+        f"🔹 <b>نوع هسته:</b> {type_lbl}\n"
+        f"🔹 <b>رتبه اولویت:</b> {_priority_badge(pos)} جایگاه {_fa_num(pos)} از {_fa_num(total)}{prio_warning}\n"
+        f"🔹 <b>میزبان:</b> <code>{host_lbl}</code>\n"
+        f"🔹 <b>همگام‌سازی خودکار:</b> {'🟢 روشن' if auto_sync else '🔴 خاموش'}\n\n"
+        f"📊 <b>اشتراک‌های مجاز روی این پنل:</b>\n"
+        f"• اشتراک عادی: {'🟢 فعال' if normal_on else '🔴 غیرفعال'}\n"
+        f"• اشتراک VIP: {'🟢 فعال' if vip_on else '🔴 غیرفعال'}\n"
+        f"• اشتراک نامحدود: {'🟢 فعال' if unlim_on else '🔴 غیرفعال'}"
+    )
+
+    keyboard = []
+
+    move_row = []
+    if idx > 0:
+        move_row.append(InlineKeyboardButton("⬆️ انتقال به بالاتر", callback_data=f"prio_up:{panel_id}"))
+    if idx < total - 1:
+        move_row.append(InlineKeyboardButton("⬇️ انتقال به پایین‌تر", callback_data=f"prio_down:{panel_id}"))
+    if move_row:
+        keyboard.append(move_row)
+
+    pos_row = []
+    for n in range(1, total + 1):
+        b = _priority_badge(n)
+        label = f"● {b} {_fa_num(n)}" if n == pos else f"{b} {_fa_num(n)}"
+        pos_row.append(InlineKeyboardButton(label, callback_data=f"prio_set:{panel_id}:{n}"))
+        if len(pos_row) == 3:
+            keyboard.append(pos_row)
+            pos_row = []
+    if pos_row:
+        keyboard.append(pos_row)
+
+    keyboard.append([
+        InlineKeyboardButton(f"{'✅' if normal_on else '❌'} عادی", callback_data=f"pnl_tog:{panel_id}:normal"),
+        InlineKeyboardButton(f"{'✅' if vip_on else '❌'} VIP", callback_data=f"pnl_tog:{panel_id}:vip"),
+        InlineKeyboardButton(f"{'✅' if unlim_on else '❌'} نامحدود", callback_data=f"pnl_tog:{panel_id}:unlim"),
+    ])
+
+    keyboard.append([
+        InlineKeyboardButton("⚡ تست اتصال و پینگ", callback_data=f"test_pnl:{panel_id}"),
+        InlineKeyboardButton(f"🔄 سینک: {'روشن' if auto_sync else 'خاموش'}", callback_data=f"pnl_tog:{panel_id}:sync"),
+    ])
+
+    keyboard.append([
+        InlineKeyboardButton("🔙 لیست پنل‌ها", callback_data="admin_panels_menu"),
+        InlineKeyboardButton("🏠 پنل مدیریت", callback_data="admin_dashboard"),
+    ])
+
+    await _safe_send_or_edit(update, text, InlineKeyboardMarkup(keyboard))
+
+
+async def _persist_normalized_panels(panels: list, only_changed_from: dict = None) -> list:
+    saved = []
+    for pos, p in enumerate(panels, start=1):
+        p_id = str(p.get("id") or "")
+        old_prio = only_changed_from.get(p_id) if only_changed_from else None
+        p["priority"] = pos
+        if old_prio is None or old_prio != pos:
+            saved.append(worker.save_panel(p))
+    if saved:
+        await asyncio.gather(*saved)
+    return panels
+
+
+async def admin_normalize_priorities(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_admin(update.effective_user.id):
+        return
+    query = update.callback_query
+    panels = _sort_panels_deterministically(await worker.get_panels())
+    old_prios = {str(p.get("id") or ""): p.get("priority") for p in panels}
+    await _persist_normalized_panels(panels, only_changed_from=old_prios)
+    if query:
+        await query.answer("✅ اولویت همه پنل‌ها به ترتیب ۱ تا N مرتب و ذخیره شد.")
     await admin_panels_menu(update, context)
 
+
+async def admin_set_panel_priority(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE,
+    panel_id: str,
+    target_pos: int = None,
+    direction: str = None,
+    return_to_detail: bool = True,
+):
+    if not is_admin(update.effective_user.id):
+        return
+
+    query = update.callback_query
+    panels = _sort_panels_deterministically(await worker.get_panels())
+    old_prios = {str(p.get("id") or ""): p.get("priority") for p in panels}
+    curr_idx = next((i for i, p in enumerate(panels) if str(p.get("id")) == panel_id), None)
+    if curr_idx is None:
+        if query:
+            await query.answer("❌ پنل مورد نظر یافت نشد!", show_alert=True)
+        return
+
+    if direction == "up":
+        dest_idx = max(0, curr_idx - 1)
+    elif direction == "down":
+        dest_idx = min(len(panels) - 1, curr_idx + 1)
+    elif target_pos is not None:
+        dest_idx = max(0, min(len(panels) - 1, int(target_pos) - 1))
+    else:
+        dest_idx = curr_idx
+
+    moved = panels.pop(curr_idx)
+    panels.insert(dest_idx, moved)
+    await _persist_normalized_panels(panels, only_changed_from=old_prios)
+
+    new_pos = dest_idx + 1
+    short_title = _panel_short_title(moved)
+    msg = f"✅ اولویت «{short_title}» روی جایگاه {_fa_num(new_pos)} تنظیم شد."
+    if query:
+        await query.answer(msg, show_alert=False)
+    if return_to_detail:
+        await admin_panel_detail(update, context, panel_id, status_banner=msg)
+    else:
+        await admin_panels_menu(update, context)
+
+
+async def admin_change_panel_priority(update: Update, context: ContextTypes.DEFAULT_TYPE, panel_id: str, direction: str):
+    await admin_set_panel_priority(update, context, panel_id, direction=direction, return_to_detail=True)
+
+
+async def admin_toggle_panel_flag(update: Update, context: ContextTypes.DEFAULT_TYPE, panel_id: str, field: str):
+    if not is_admin(update.effective_user.id):
+        return
+
+    query = update.callback_query
+    panels = _sort_panels_deterministically(await worker.get_panels())
+    target = next((p for p in panels if str(p.get("id")) == panel_id), None)
+    if not target:
+        if query:
+            await query.answer("❌ پنل یافت نشد!", show_alert=True)
+        return
+
+    field_map = {
+        "normal": ("normalEnabled", True, "اشتراک عادی"),
+        "vip": ("vipEnabled", False, "اشتراک VIP"),
+        "unlim": ("unlimitedEnabled", False, "اشتراک نامحدود"),
+        "sync": ("autoSync", True, "همگام‌سازی خودکار"),
+    }
+    cfg = field_map.get(field)
+    if not cfg:
+        return
+
+    key, default_val, label_fa = cfg
+    curr_val = target.get(key, default_val)
+    new_val = not bool(curr_val)
+    target[key] = new_val
+    await worker.save_panel(target)
+
+    banner = f"{'✅ فعال‌سازی' if new_val else '⏸ غیرفعالسازی'} {label_fa} برای «{_panel_short_title(target)}» انجام شد."
+    if query:
+        await query.answer(banner, show_alert=False)
+    await admin_panel_detail(update, context, panel_id, status_banner=banner)
+
+
 async def admin_test_panel_handler(update: Update, context: ContextTypes.DEFAULT_TYPE, panel_id: str):
+    if not is_admin(update.effective_user.id):
+        return
     query = update.callback_query
     if query:
-        await query.answer("⏳ در حال سنجش پینگ و تاخیر پنل...", show_alert=False)
+        await query.answer("⏳ در حال سنجش اتصال و پینگ پنل...", show_alert=False)
 
     panels = await worker.get_panels()
-    target = next((p for p in panels if p.get("id") == panel_id), None)
+    target = next((p for p in panels if str(p.get("id")) == panel_id), None)
     if not target:
         if query:
             await query.answer("پنل یافت نشد!", show_alert=True)
         return
 
     res = await worker.test_panel(target)
-    if res.get("ok"):
-        lat = res.get("latency_ms", "نامشخص")
-        code = res.get("status", 200)
-        msg = f"✅ اتصال به «{target.get('name')}» با موفقیت برقرار شد!\n⚡ زمان پاسخ (Ping): {lat} میلی‌ثانیه\nکد وضعیت: {code}"
+    short_title = _panel_short_title(target)
+    if res and res.get("ok"):
+        lat = res.get("latency_ms")
+        if lat is None:
+            lat = res.get("latency", "نامشخص")
+        detail_msg = res.get("message") or ""
+        banner = f"✅ اتصال به «{short_title}» موفق بود! پینگ: {_fa_num(lat)}ms" + (f" ({detail_msg})" if detail_msg else "")
     else:
-        err = res.get("error", "عدم برقراری ارتباط")
-        msg = f"❌ خطای اتصال به «{target.get('name')}»:\n{err}"
+        err = (res or {}).get("error") or (res or {}).get("message") or "عدم برقراری ارتباط"
+        banner = f"❌ خطای اتصال به «{short_title}»: {err}"
 
+    await admin_panel_detail(update, context, panel_id, status_banner=banner)
+
+
+async def admin_test_all_panels_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if not is_admin(update.effective_user.id):
+        return
+    query = update.callback_query
     if query:
-        await query.answer(msg, show_alert=True)
+        await query.answer("⏳ در حال تست همزمان همه پنل‌ها...", show_alert=False)
+
+    panels = _sort_panels_deterministically(await worker.get_panels())
+    if not panels:
+        await admin_panels_menu(update, context)
+        return
+
+    results = await asyncio.gather(*(worker.test_panel(p) for p in panels), return_exceptions=True)
+    ping_map = {}
+    for p, r in zip(panels, results):
+        p_id = str(p.get("id") or "")
+        if isinstance(r, Exception):
+            ping_map[p_id] = {"ok": False, "error": str(r)}
+        else:
+            ping_map[p_id] = r or {"ok": False, "error": "پاسخی دریافت نشد"}
+
+    await admin_panels_menu(update, context, ping_results=ping_map)
 
 # Admin: Remove / Revoke Subscription Flow
 async def admin_remove_sub_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -1423,28 +1894,49 @@ async def admin_del_admin_confirm(update: Update, context: ContextTypes.DEFAULT_
     ])
     await query.edit_message_text(success_text, reply_markup=kb, parse_mode=ParseMode.HTML)
 
-# Admin: Plans Management
+# Admin: Plans & Tier Pricing Management
 async def admin_plans_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
-    await query.answer()
+    if query:
+        await query.answer()
 
     plans = await db.get_plans(active_only=False)
+    normal_rate = int(await db.get_setting("normal_price_per_gb", "5000") or 5000)
+    vip_rate = int(await db.get_setting("vip_price_per_gb", "7000") or 7000)
+
     text = (
-        "📦 <b>مدیریت پلن‌های فروش (Plans Management)</b>\n\n"
-        "برای ویرایش یا فعال/غیرفعال کردن، روی هر پلن کلیک کنید:"
+        "📦 <b>مدیریت پلن‌ها و تعرفه فروش (عادی / VIP)</b>\n\n"
+        f"⚡ <b>تعرفه فعلی اشتراک عادی:</b> {normal_rate:,} تومان / گیگ\n"
+        f"👑 <b>تعرفه فعلی اشتراک VIP:</b> {vip_rate:,} تومان / گیگ\n\n"
+        "💡 می‌توانید قیمت هر گیگابایت برای هر دسته را تنظیم کنید (قیمت تمام پلن‌های آن دسته خودکار آپدیت می‌شود) یا هر پلن را تکی ویرایش نمایید:"
     )
 
-    keyboard = []
+    keyboard = [
+        [
+            InlineKeyboardButton(f"💵 قیمت گیگ عادی ({normal_rate:,} ت)", callback_data="admin_set_gb_price:normal"),
+            InlineKeyboardButton(f"👑 قیمت گیگ VIP ({vip_rate:,} ت)", callback_data="admin_set_gb_price:vip")
+        ]
+    ]
     for p in plans:
         status_icon = "🟢" if p["is_active"] == 1 else "🔴"
+        p_tier = (p.get("tier") or "normal").lower()
+        if p_tier == "vip":
+            tier_icon = "👑 VIP"
+        elif p_tier == "unlimited":
+            tier_icon = "♾️ نامحدود"
+        else:
+            tier_icon = "⚡ عادی"
         traffic_str = "نامحدود" if p["traffic_gb"] == 0 else f"{p['traffic_gb']}GB"
-        btn_text = f"{status_icon} {p['title']} | {traffic_str} | {p['price_toman']:,} ت"
+        btn_text = f"{status_icon} {tier_icon} | {p['title']} ({traffic_str}) — {p['price_toman']:,} ت"
         keyboard.append([InlineKeyboardButton(btn_text, callback_data=f"admin_plan_view:{p['id']}")])
 
-    keyboard.append([InlineKeyboardButton("➕ ایجاد پلن جدید", callback_data="admin_plan_create")])
+    keyboard.append([InlineKeyboardButton("➕ ایجاد پلن جدید (عادی / VIP)", callback_data="admin_plan_create")])
     keyboard.append([InlineKeyboardButton("🔙 بازگشت به پنل مدیریت", callback_data="admin_dashboard")])
 
-    await query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode=ParseMode.HTML)
+    if query:
+        await query.edit_message_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode=ParseMode.HTML)
+    else:
+        await update.effective_message.reply_text(text, reply_markup=InlineKeyboardMarkup(keyboard), parse_mode=ParseMode.HTML)
 
 async def admin_plan_view(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
@@ -1457,10 +1949,19 @@ async def admin_plan_view(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     status_str = "🟢 فعال (قابل خرید توسط کاربران)" if plan["is_active"] == 1 else "🔴 غیرفعال (پنهان از فروشگاه)"
+    p_tier = (plan.get("tier") or "normal").lower()
+    if p_tier == "vip":
+        tier_str = "👑 VIP (پنل‌های اختصاصی باکیفیت)"
+    elif p_tier == "unlimited":
+        tier_str = "♾️ نامحدود دو کاربره"
+    else:
+        tier_str = "⚡ عادی (هوشمند آبشاری)"
+    traffic_str = "نامحدود" if plan["traffic_gb"] == 0 else f"{plan['traffic_gb']} گیگابایت"
     text = (
         f"📦 <b>جزئیات پلن:</b> {plan['title']}\n\n"
+        f"🏷️ <b>دسته:</b> {tier_str}\n"
         f"🔑 <b>شناسه یکتا:</b> <code>{plan['id']}</code>\n"
-        f"📊 <b>حجم ترافیک:</b> {plan['traffic_gb']} گیگابایت\n"
+        f"📊 <b>حجم ترافیک:</b> {traffic_str}\n"
         f"⏳ <b>مدت اعتبار:</b> {plan['days']} روز\n"
         f"📱 <b>تعداد دستگاه مجاز:</b> {plan['max_devices']} گوشی (۲ کاربر / دستگاه همزمان)\n"
         f"💰 <b>قیمت:</b> {plan['price_toman']:,} تومان\n"
@@ -1640,18 +2141,48 @@ async def admin_callback_router(update: Update, context: ContextTypes.DEFAULT_TY
         await admin_panels_menu(update, context)
         return
 
+    if data == "pnl_normalize":
+        await admin_normalize_priorities(update, context)
+        return
+
+    if data == "pnl_test_all":
+        await admin_test_all_panels_handler(update, context)
+        return
+
+    if data.startswith("pnl_open:"):
+        panel_id = data.split(":", 1)[1]
+        if query:
+            try:
+                await query.answer()
+            except Exception:
+                pass
+        await admin_panel_detail(update, context, panel_id)
+        return
+
     if data.startswith("prio_up:"):
-        panel_id = data.split(":")[1]
+        panel_id = data.split(":", 1)[1]
         await admin_change_panel_priority(update, context, panel_id, "up")
         return
 
     if data.startswith("prio_down:"):
-        panel_id = data.split(":")[1]
+        panel_id = data.split(":", 1)[1]
         await admin_change_panel_priority(update, context, panel_id, "down")
         return
 
+    if data.startswith("prio_set:"):
+        parts = data.split(":")
+        if len(parts) >= 3 and parts[2].isdigit():
+            await admin_set_panel_priority(update, context, parts[1], target_pos=int(parts[2]), return_to_detail=True)
+        return
+
+    if data.startswith("pnl_tog:"):
+        parts = data.split(":")
+        if len(parts) >= 3:
+            await admin_toggle_panel_flag(update, context, parts[1], parts[2])
+        return
+
     if data.startswith("test_pnl:"):
-        panel_id = data.split(":")[1]
+        panel_id = data.split(":", 1)[1]
         await admin_test_panel_handler(update, context, panel_id)
         return
 
@@ -1783,11 +2314,43 @@ async def admin_callback_router(update: Update, context: ContextTypes.DEFAULT_TY
         )
         return
 
-    if data == "admin_plan_create":
-        ADMIN_STATES[user_id] = {"action": "create_plan_step1"}
+    if data.startswith("admin_set_gb_price:"):
+        tier = "vip" if data.split(":")[1] == "vip" else "normal"
+        tier_title = "👑 VIP" if tier == "vip" else "⚡ عادی"
+        setting_key = "vip_price_per_gb" if tier == "vip" else "normal_price_per_gb"
+        curr_rate = int(await db.get_setting(setting_key, "7000" if tier == "vip" else "5000") or 5000)
+        ADMIN_STATES[user_id] = {"action": "set_tier_gb_price", "tier": tier}
         await query.edit_message_text(
-            "➕ <b>ایجاد پلن جدید - مرحله ۱ از ۵:</b>\n\n"
-            "لطفاً یک <b>شناسه انگلیسی یکتا</b> برای پلن وارد کنید (بدون فاصله، مثال: <code>plan_50g</code>):",
+            f"💵 <b>تنظیم قیمت هر گیگابایت اشتراک {tier_title}</b>\n\n"
+            f"تعرفه فعلی: <b>{curr_rate:,} تومان</b> به ازای هر گیگ\n\n"
+            "لطفاً قیمت جدید هر گیگابایت را به <b>تومان</b> ارسال کنید (مثال: <code>7000</code> یا <code>5000</code>):\n"
+            "💡 <i>تمامی پلن‌های این دسته بلافاصله بر اساس تعرفه جدید محاسبه می‌شوند. برای انصراف /cancel بفرستید.</i>",
+            parse_mode=ParseMode.HTML
+        )
+        return
+
+    if data == "admin_plan_create":
+        await query.edit_message_text(
+            "➕ <b>ایجاد پلن جدید — انتخاب نوع اشتراک:</b>\n\n"
+            "این پلن در کدام دسته نمایش داده شود؟",
+            reply_markup=InlineKeyboardMarkup([
+                [
+                    InlineKeyboardButton("⚡ پلن عادی", callback_data="admin_plan_create_tier:normal"),
+                    InlineKeyboardButton("👑 پلن VIP", callback_data="admin_plan_create_tier:vip")
+                ],
+                [InlineKeyboardButton("🔙 بازگشت", callback_data="admin_plans")]
+            ]),
+            parse_mode=ParseMode.HTML
+        )
+        return
+
+    if data.startswith("admin_plan_create_tier:"):
+        tier = "vip" if data.split(":")[1] == "vip" else "normal"
+        tier_label = "👑 VIP" if tier == "vip" else "⚡ عادی"
+        ADMIN_STATES[user_id] = {"action": "create_plan_step1", "tier": tier}
+        await query.edit_message_text(
+            f"➕ <b>ایجاد پلن جدید ({tier_label}) — مرحله ۱ از ۵:</b>\n\n"
+            "لطفاً یک <b>شناسه انگلیسی یکتا</b> برای پلن وارد کنید (بدون فاصله، مثال: <code>plan_vip_50g</code>):",
             parse_mode=ParseMode.HTML
         )
         return
@@ -2107,13 +2670,36 @@ async def handle_admin_text_inputs(update: Update, context: ContextTypes.DEFAULT
         )
         return True
 
+    # Normalize Persian/Arabic digits for numeric admin inputs
+    norm_digits_text = text
+    for p_d, e_d in zip("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"):
+        norm_digits_text = norm_digits_text.replace(p_d, e_d)
+    norm_digits_text = norm_digits_text.replace(",", "").replace("٬", "").strip()
+
+    # 0. Edit Per-GB Tier Price (Normal / VIP)
+    if action == "set_tier_gb_price":
+        if not norm_digits_text.isdigit() or int(norm_digits_text) <= 0:
+            await update.message.reply_text("⚠️ لطفاً فقط عدد مثبت (قیمت هر گیگ به تومان، مثلاً 5000 یا 7000) وارد کنید:")
+            return True
+        tier = "vip" if state.get("tier") == "vip" else "normal"
+        new_rate = int(norm_digits_text)
+        updated_cnt = await db.update_tier_price_per_gb(tier, new_rate)
+        ADMIN_STATES.pop(user_id, None)
+        tier_label = "👑 VIP" if tier == "vip" else "⚡ عادی"
+        await update.message.reply_text(
+            f"✅ تعرفه هر گیگ اشتراک <b>{tier_label}</b> به <b>{new_rate:,} تومان</b> تغییر یافت و قیمت <b>{updated_cnt}</b> پلن بروزرسانی شد.",
+            parse_mode=ParseMode.HTML,
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📦 بازگشت به مدیریت پلن‌ها", callback_data="admin_plans")]])
+        )
+        return True
+
     # 1. Edit Plan Price
     if action == "edit_plan_price":
-        if not text.isdigit():
+        if not norm_digits_text.isdigit():
             await update.message.reply_text("⚠️ لطفاً فقط عدد (به تومان) وارد کنید:")
             return True
         pid = state["plan_id"]
-        new_price = int(text)
+        new_price = int(norm_digits_text)
         plan = await db.get_plan_by_id(pid)
         if plan:
             await db.add_or_update_plan(
@@ -2124,7 +2710,8 @@ async def handle_admin_text_inputs(update: Update, context: ContextTypes.DEFAULT
                 max_devices=plan["max_devices"],
                 price_toman=new_price,
                 is_active=plan["is_active"],
-                sort_order=plan["sort_order"]
+                sort_order=plan["sort_order"],
+                tier=plan.get("tier") or "normal"
             )
             ADMIN_STATES.pop(user_id, None)
             await update.message.reply_text(
@@ -2157,10 +2744,10 @@ async def handle_admin_text_inputs(update: Update, context: ContextTypes.DEFAULT
         return True
 
     if action == "create_plan_step3":
-        if not text.isdigit():
+        if not norm_digits_text.isdigit():
             await update.message.reply_text("⚠️ لطفاً یک عدد معتبر ارسال کنید:")
             return True
-        state["traffic_gb"] = int(text)
+        state["traffic_gb"] = int(norm_digits_text)
         state["action"] = "create_plan_step4"
         await update.message.reply_text(
             "<b>مرحله ۴ از ۵:</b> لطفاً <b>مدت اعتبار (تعداد روز)</b> را وارد کنید (مثال: 30):",
@@ -2169,22 +2756,27 @@ async def handle_admin_text_inputs(update: Update, context: ContextTypes.DEFAULT
         return True
 
     if action == "create_plan_step4":
-        if not text.isdigit():
+        if not norm_digits_text.isdigit():
             await update.message.reply_text("⚠️ لطفاً یک عدد معتبر وارد کنید:")
             return True
-        state["days"] = int(text)
+        state["days"] = int(norm_digits_text)
         state["action"] = "create_plan_step5"
+        tier = state.get("tier") or "normal"
+        rate_key = "vip_price_per_gb" if tier == "vip" else "normal_price_per_gb"
+        curr_rate = int(await db.get_setting(rate_key, "7000" if tier == "vip" else "5000") or 5000)
+        suggested = state["traffic_gb"] * curr_rate if state["traffic_gb"] > 0 else 150000
         await update.message.reply_text(
-            "<b>مرحله ۵ از ۵:</b> لطفاً <b>قیمت پلن (به تومان)</b> را وارد کنید (مثال: 150000):",
+            f"<b>مرحله ۵ از ۵:</b> لطفاً <b>قیمت پلن (به تومان)</b> را وارد کنید (پیشنهاد بر اساس تعرفه فعلی: <code>{suggested}</code>):",
             parse_mode=ParseMode.HTML
         )
         return True
 
     if action == "create_plan_step5":
-        if not text.isdigit():
+        if not norm_digits_text.isdigit():
             await update.message.reply_text("⚠️ لطفاً فقط عدد وارد کنید:")
             return True
-        state["price_toman"] = int(text)
+        state["price_toman"] = int(norm_digits_text)
+        tier = state.get("tier") or "normal"
 
         await db.add_or_update_plan(
             plan_id=state["plan_id"],
@@ -2194,11 +2786,13 @@ async def handle_admin_text_inputs(update: Update, context: ContextTypes.DEFAULT
             max_devices=2,
             price_toman=state["price_toman"],
             is_active=1,
-            sort_order=5
+            sort_order=15 if tier == "vip" else 5,
+            tier=tier
         )
         ADMIN_STATES.pop(user_id, None)
+        tier_label = "👑 VIP" if tier == "vip" else "⚡ عادی"
         await update.message.reply_text(
-            f"🎉 پلن جدید <b>{state['title']}</b> با قیمت <b>{state['price_toman']:,} تومان</b> با موفقیت ایجاد و فعال شد!",
+            f"🎉 پلن جدید <b>{state['title']}</b> ({tier_label}) با قیمت <b>{state['price_toman']:,} تومان</b> با موفقیت ایجاد و فعال شد!",
             parse_mode=ParseMode.HTML,
             reply_markup=get_main_keyboard(user_id)
         )
@@ -2419,10 +3013,8 @@ async def show_user_status_flow(update: Update, context: ContextTypes.DEFAULT_TY
 
     other_pins = [p for p in all_pins if p != pin]
     if other_pins:
-        row = []
-        for op in other_pins[:3]:
-            row.append(InlineKeyboardButton(f"🔑 اشتراک {op}", callback_data=f"status_view_pin:{op}", style="primary"))
-        kb.append(row)
+        for op in other_pins:
+            kb.append([InlineKeyboardButton(f"🔑 اشتراک {op}", callback_data=f"status_view_pin:{op}", style="primary")])
 
     kb.append([InlineKeyboardButton("🔍 استعلام با کد دستی دیگر", callback_data="status_manual_input", style="primary")])
     kb.append([InlineKeyboardButton("🔙 بازگشت به منوی اصلی", callback_data="back_to_home", style="primary")])
@@ -2548,12 +3140,14 @@ async def claim_free_test_plan(update: Update, context: ContextTypes.DEFAULT_TYP
         msg = await update.message.reply_text(loading_text)
 
     worker_user = await worker.create_user(
-        name=f"Test TG @{user_id} - {user.first_name or ''}",
+        name="",
         days=1,
         traffic_gb=1,
         max_devices=2,
         telegram_id=user_id,
-        is_test=True
+        is_test=True,
+        source="telegram",
+        idempotency_key=f"tg_test_{user_id}",
     )
 
     if not worker_user or not worker_user.get("pin"):
@@ -2627,19 +3221,20 @@ async def send_download_info(update: Update, context: ContextTypes.DEFAULT_TYPE)
         await query.answer()
 
     support_username = await db.get_setting("support_username", "@Asanvpnsupport_bot")
-    universal_apk_url = await db.get_setting("app_download_url", "https://github.com/armanpier/AsanVPN/releases/download/v1.3.12/AsanVPN-v1.3.12-universal.apk")
+    universal_apk_url = await db.get_setting("app_download_url", "https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir/download")
     cdn_download_url = "https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir/download"
 
     text = (
-        "📱 <b>دانلود نرم‌افزار رسمی آسان وی‌پی‌ان (نسخه جدید v1.3.12)</b>\n"
+        "📱 <b>دانلود نرم‌افزار رسمی آسان وی‌پی‌ان (نسخه جدید v1.3.32)</b>\n"
         "✦ ━━━━━━━━━━━━━━━━━ ✦\n\n"
         "✨ <b>طراحی سه‌بعدی لوکس با دو تم روشن و تاریک (Porcelain و Obsidian)</b>\n"
         "📦 <b>نسخه همگانی (Universal APK) — سازگار با ۱۰۰٪ دستگاه‌ها</b>\n\n"
         "🔹 <b>امکانات و قابلیت‌های نسخه جدید:</b>\n"
+        "• <b>حالت اختصاصی تماس صوتی و کلاب‌هاوس (WebRTC/UDP):</b> انتقال بدون افت صدا در Clubhouse و تماس‌ها\n"
         "• <b>تست تاخیر واقعی (Real Delay):</b> سنجش دقیق پینگ سرورها قبل از برقراری ارتباط برای تضمین نهایت سرعت\n"
-        "• <b>اتصال هوشمند آبشاری:</b> تضمین پایداری بدون قطعی و سوئیچ خودکار بین سرورها\n"
+        "• <b>اتصال هوشمند آبشاری ۵ ثانیه‌ای:</b> تضمین پایداری بدون قطعی و سوئیچ خودکار بین سرورها\n"
         "• <b>تفکیک خودکار ترافیک ایران:</b> باز شدن پرسرعت و مستقیم بانک‌ها و برنامه‌های داخلی\n"
-        "• <b>به‌روزرسانی خودکار داخلی:</b> دانلود و نصب نسخه‌های جدید مستقیماً از داخل اپلیکیشن\n"
+        "• <b>به‌روزرسانی خودکار داخلی:</b> دانلود و نصب نسخه‌های جدید مستقیماً از داخل اپلیکیشن بدون اسکن مجدد\n"
         "• <b>پشتیبانی از دیپ‌لینک:</b> باز شدن و فعال‌سازی خودکار برنامه با یک لمس\n\n"
         "✦ ━━━━━━━━━━━━━━━━━ ✦\n"
         "📷 <b>بارکد اختصاصی (QR Code):</b> با دوربین گوشی یا بارکدخوان بارکد بالا را اسکن کنید تا دانلود بلافاصله روی گوشی آغاز شود.\n\n"
@@ -2648,10 +3243,10 @@ async def send_download_info(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
     keyboard = InlineKeyboardMarkup([
         [
-            InlineKeyboardButton("⚡ دانلود از سرور پرسرعت کمکی (Cloudflare CDN)", url=cdn_download_url, style="primary")
+            InlineKeyboardButton("⚡ دانلود مستقیم نسخه جامع (Android Universal)", url=cdn_download_url, style="primary")
         ],
         [
-            InlineKeyboardButton("📥 دانلود نسخه همگانی (گیت‌هاب رسمی)", url=universal_apk_url, style="success")
+            InlineKeyboardButton("🛡️ راهنمای رفع اخطار اسکن در شیائومی و سامسونگ", callback_data="guide_install_scan", style="success")
         ],
         [
             InlineKeyboardButton("💬 راهنمایی و پشتیبانی", url=f"https://t.me/{support_username.lstrip('@')}", style="primary"),
@@ -2681,6 +3276,39 @@ async def send_download_info(update: Update, context: ContextTypes.DEFAULT_TYPE)
             await query.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=keyboard, disable_web_page_preview=True)
         elif update.message:
             await update.message.reply_text(text, parse_mode=ParseMode.HTML, reply_markup=keyboard, disable_web_page_preview=True)
+
+async def guide_install_scan_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    if query:
+        await query.answer()
+
+    guide_text = (
+        "🛡️ <b>راهنمای نصب آسان و رفع اخطار امنیتی در گوشی‌ها:</b>\n"
+        "✦ ━━━━━━━━━━━━━━━━━ ✦\n\n"
+        "هنگام نصب هر برنامه‌ای خارج از گوگل‌پلی، سیستم امنیتی گوشی‌ها به دلیل عدم وجود لایسنس استور، پیام بررسی یا اسکن نمایش می‌دهند که کاملاً طبیعی است:\n\n"
+        "📱 <b>گوشی‌های شیائومی، پوکو و ردمی (Xiaomi / Poco / Redmi):</b>\n"
+        "۱. در صفحه اسکن امنیتی (Security Scan)، چند ثانیه صبر فرمایید.\n"
+        "۲. سپس دکمه <b>Install</b> (یا <b>نصب</b>) در پایین صفحه فعال می‌شود؛ آن را لمس نمایید.\n"
+        "💡 <i>ترفند: با زدن آیکون چرخ‌دنده در بالای صفحه اسکن، می‌توانید گزینه Scan before installing را غیرفعال کنید.</i>\n\n"
+        "📱 <b>گوشی‌های سامسونگ (Samsung One UI):</b>\n"
+        "در صورت نمایش پیام مسدودکننده (Auto Blocker یا Play Protect):\n"
+        "۱. روی گزینه <b>جزئیات بیشتر (More Details)</b> بزنید.\n"
+        "۲. سپس گزینه <b>نصب در هر صورت (Install anyway)</b> را انتخاب نمایید.\n\n"
+        "✨ <b>نکته مهم:</b>\n"
+        "پس از یک‌بار نصب اولیه، تمامی نسخه‌های بعدی به صورت خودکار و امن از داخل خود اپلیکیشن آپدیت می‌شوند و دیگر با این صفحات مواجه نخواهید شد.\n\n"
+        "✦ ━━━━━━━━━━━━━━━━━ ✦"
+    )
+
+    kb = InlineKeyboardMarkup([
+        [InlineKeyboardButton("📥 بازگشت به لینک دانلود اپلیکیشن", callback_data="download_app_post", style="primary")],
+        [InlineKeyboardButton("🔙 بازگشت به منوی اصلی", callback_data="back_to_home", style="primary")]
+    ])
+
+    if query and query.message:
+        try:
+            await query.message.reply_text(guide_text, parse_mode=ParseMode.HTML, reply_markup=kb)
+        except Exception:
+            await query.edit_message_caption(caption=guide_text, parse_mode=ParseMode.HTML, reply_markup=kb)
 
 async def send_support_info(update: Update, context: ContextTypes.DEFAULT_TYPE):
     support_username = await db.get_setting("support_username", "@Asanvpnsupport_bot")
@@ -2921,8 +3549,11 @@ def build_app() -> Application:
 
     # User callbacks
     app.add_handler(CallbackQueryHandler(show_plans_menu, pattern=r"^buy_new_plan$"))
+    app.add_handler(CallbackQueryHandler(show_volume_tiers_callback, pattern=r"^buy_model:volume$"))
+    app.add_handler(CallbackQueryHandler(show_tier_plans_callback, pattern=r"^buy_tier:(normal|vip)$"))
     app.add_handler(CallbackQueryHandler(claim_free_test_plan, pattern=r"^claim_free_test$"))
     app.add_handler(CallbackQueryHandler(send_download_info, pattern=r"^download_app_post$"))
+    app.add_handler(CallbackQueryHandler(guide_install_scan_callback, pattern=r"^guide_install_scan$"))
     app.add_handler(CallbackQueryHandler(ask_renew_pin, pattern=r"^renew_flow$"))
     app.add_handler(CallbackQueryHandler(show_user_status_flow, pattern=r"^status_flow$"))
     app.add_handler(CallbackQueryHandler(status_manual_input_callback, pattern=r"^status_manual_input$"))
@@ -2945,7 +3576,7 @@ def build_app() -> Application:
     app.add_handler(CallbackQueryHandler(renew_direct, pattern=r"^renew_pin_direct:"))
 
     # Admin callbacks
-    app.add_handler(CallbackQueryHandler(admin_callback_router, pattern=r"^(admin_|toggle_|set_backup_|prio_|test_pnl)"))
+    app.add_handler(CallbackQueryHandler(admin_callback_router, pattern=r"^(admin_|toggle_|set_backup_|prio_|test_pnl|pnl_)"))
 
     # Plain text messages
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_message_router))

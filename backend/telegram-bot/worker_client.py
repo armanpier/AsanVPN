@@ -99,31 +99,58 @@ class WorkerClient:
         data = await self._post_with_fallback("/api/v1/admin/panels/test", panel_data, timeout=15.0)
         return data if data else {"ok": False, "error": "All endpoints failed"}
 
-    async def create_user(self, name: str, days: int = 30, traffic_gb: float = 0, max_devices: int = 1, panel_ids: list = None, telegram_id: int = None, is_test: bool = False) -> dict:
+    async def create_user(
+        self,
+        name: str = "",
+        days: int = 30,
+        traffic_gb: float = 0,
+        max_devices: int = 1,
+        panel_ids: list = None,
+        telegram_id: int = None,
+        is_test: bool = False,
+        subscription_tier: str = "normal",
+        source: str = None,
+        idempotency_key: str = None,
+    ) -> dict:
         """
         Create a new user with a 10-digit PIN and provision them on remote proxy panels with exact traffic and days.
+        Supports 'normal' (waterfall across standard active panels) and 'vip' (restricted to VIP-enabled panels).
         """
+        raw_tier = str(subscription_tier).lower()
+        norm_tier = raw_tier if raw_tier in ("vip", "unlimited") else "normal"
         if panel_ids is None:
             panels = await self.get_panels()
-            panel_ids = [p["id"] for p in panels if p.get("enabled", True) is not False]
-            if not panel_ids and panels:
-                panel_ids = [p["id"] for p in panels]
+            if norm_tier == "vip":
+                panel_ids = [p["id"] for p in panels if p.get("vipEnabled") is True]
+            elif norm_tier == "unlimited":
+                panel_ids = [p["id"] for p in panels if p.get("unlimitedEnabled") is True]
+                if not panel_ids and panels:
+                    panel_ids = [p["id"] for p in panels if p.get("normalEnabled", True) is not False and p.get("enabled", True) is not False]
+            else:
+                panel_ids = [p["id"] for p in panels if p.get("normalEnabled", True) is not False and p.get("enabled", True) is not False]
+                if not panel_ids and panels:
+                    panel_ids = [p["id"] for p in panels]
 
+        resolved_source = source or ("telegram" if telegram_id else "admin")
         payload = {
             "name": name,
             "days": int(days),
             "traffic_gb": float(traffic_gb),
             "max_devices": int(max_devices),
-            "panel_ids": panel_ids
+            "panel_ids": panel_ids,
+            "subscription_tier": norm_tier,
+            "source": resolved_source,
         }
         if telegram_id:
             payload["telegram_id"] = int(telegram_id)
         if is_test:
             payload["is_test"] = True
+        if idempotency_key:
+            payload["idempotency_key"] = str(idempotency_key)
 
         data = await self._post_with_fallback("/api/v1/admin/create", payload, timeout=45.0)
         if data and data.get("user"):
-            logger.info(f"User created: pin={data.get('user', {}).get('pin')} traffic={traffic_gb}GB days={days}")
+            logger.info(f"User created: pin={data.get('user', {}).get('pin')} tier={norm_tier} traffic={traffic_gb}GB days={days}")
             return data.get("user", {})
         return None
 

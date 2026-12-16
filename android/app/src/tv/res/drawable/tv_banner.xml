@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item>
+        <shape android:shape="rectangle">
+            <size android:width="320dp" android:height="180dp" />
+            <gradient
+                android:angle="135"
+                android:startColor="#0F172A"
+                android:centerColor="#111827"
+                android:endColor="#064E3B"
+                android:type="linear" />
+            <corners android:radius="12dp" />
+            <stroke android:width="2dp" android:color="#10B981" />
+        </shape>
+    </item>
+    <item
+        android:gravity="center"
+        android:width="76dp"
+        android:height="76dp"
+        android:bottom="16dp">
+        <shape android:shape="oval">
+            <gradient
+                android:startColor="#34D399"
+                android:endColor="#059669"
+                android:angle="270" />
+            <stroke android:width="3dp" android:color="#A7F3D0" />
+        </shape>
+    </item>
+    <item
+        android:gravity="center"
+        android:width="32dp"
+        android:height="32dp"
+        android:bottom="16dp">
+        <vector
+            android:width="32dp"
+            android:height="32dp"
+            android:viewportWidth="24"
+            android:viewportHeight="24">
+            <path
+                android:fillColor="#FFFFFF"
+                android:pathData="M13,3h-2v10h2V3zM17.83,5.17l-1.42,1.42C17.99,7.86 19,9.81 19,12c0,3.87 -3.13,7 -7,7s-7,-3.13 -7,-7c0,-2.19 1.01,-4.14 2.58,-5.42L6.17,5.17C4.23,6.82 3,9.26 3,12c0,4.97 4.03,9 9,9s9,-4.03 9,-9c0,-2.74 -1.23,-5.18 -3.17,-6.83z" />
+        </vector>
+    </item>
+</layer-list>

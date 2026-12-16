@@ -33,9 +33,17 @@ data class AppVersionInfo(
     val versionName: String,
     val downloadUrl: String,
     val fallbackUrl: String? = null,
+    val shareUrl: String? = null,
     val releaseNotes: String? = null,
     val totalSize: Long = 0L,
-    val forceUpdate: Boolean = false
+    val forceUpdate: Boolean = false,
+    val abis: Map<String, AbiDownloadInfo>? = null
+)
+
+data class AbiDownloadInfo(
+    val url: String,
+    val fallbackUrl: String? = null,
+    val size: Long = 0L
 )
 
 object AppUpdateManager {
@@ -43,7 +51,35 @@ object AppUpdateManager {
     private val gson = Gson()
 
     private class ResilientDns : Dns {
+        private val arvanEdgeIps by lazy {
+            listOf(
+                "185.143.234.134",
+                "185.143.233.134",
+                "185.143.234.133",
+                "185.143.233.133",
+                "185.143.232.133",
+                "185.143.235.133",
+                "37.32.3.52",
+                "37.32.3.77",
+                "37.32.3.137"
+            ).mapNotNull { ip ->
+                try { InetAddress.getByName(ip) } catch (_: Exception) { null }
+            }
+        }
+
         override fun lookup(hostname: String): List<InetAddress> {
+            if (hostname.contains("arvanedge.ir")) {
+                return try {
+                    val sys = Dns.SYSTEM.lookup(hostname).filter { addr ->
+                        val h = addr.hostAddress ?: ""
+                        !h.startsWith("10.10.") && h != "127.0.0.1" && h != "0.0.0.0"
+                    }
+                    if (sys.isNotEmpty()) sys else arvanEdgeIps
+                } catch (_: Exception) {
+                    arvanEdgeIps
+                }
+            }
+
             if (hostname.contains("workers.dev") || hostname.contains("hi-deploy") ||
                 hostname == "spareone.icu" || hostname == "onthepoint.live") {
                 val cleanIps = CloudflareEdgeTester.getWorkingCloudflareIps(hostname)
@@ -133,40 +169,161 @@ object AppUpdateManager {
         }
     }
 
+    fun getDevicePrimaryAbi(): String {
+        val supported = Build.SUPPORTED_ABIS
+        for (abi in supported) {
+            if (abi.equals("arm64-v8a", ignoreCase = true)) return "arm64-v8a"
+            if (abi.equals("armeabi-v7a", ignoreCase = true) || abi.equals("armeabi", ignoreCase = true)) return "armeabi-v7a"
+        }
+        return supported.firstOrNull() ?: "universal"
+    }
+
+    internal fun buildUpdateApkFilename(versionName: String?, isTv: Boolean): String {
+        val raw = versionName?.trim().orEmpty()
+            .removePrefix("v")
+            .removePrefix("V")
+            .replace(Regex("(?i)-tv$"), "")
+        val cleanVer = raw.replace(Regex("[^0-9A-Za-z._-]"), "").trim('.')
+        return if (isTv) {
+            if (cleanVer.isNotEmpty()) "AsanVPN-TV-v$cleanVer.apk" else "AsanVPN-TV.apk"
+        } else {
+            if (cleanVer.isNotEmpty()) "AsanVPN-v$cleanVer.apk" else "AsanVPN.apk"
+        }
+    }
+
+    internal fun isCompatibleContentDisposition(contentDisposition: String?, isTv: Boolean): Boolean {
+        if (contentDisposition.isNullOrBlank()) return true
+        val lower = contentDisposition.lowercase()
+        if (!lower.contains(".apk")) return true
+        val hasTvMarker = lower.contains("asanvpn-tv") || lower.contains("-tv-") || lower.contains("app-tv-")
+        val hasMobileMarker = lower.contains("app-mobile-") || (lower.contains("asanvpn-v") && !hasTvMarker)
+        return if (isTv) {
+            hasTvMarker && !hasMobileMarker
+        } else {
+            !hasTvMarker
+        }
+    }
+
+    internal fun isCompatibleEditionResponse(remoteEdition: String?, isTv: Boolean): Boolean {
+        val norm = remoteEdition?.trim()?.lowercase()
+        if (norm.isNullOrEmpty()) return !isTv // Legacy responses without edition field are mobile-only
+        return if (isTv) norm == "tv" else norm == "mobile"
+    }
+
+    internal fun isCompatibleUpdateUrl(url: String, isTv: Boolean): Boolean {
+        if (url.isBlank()) return false
+        val lower = url.lowercase()
+        val hasTvMarker = lower.contains("edition=tv") ||
+            lower.contains("/download/tv") ||
+            lower.contains("/downloads/tv") ||
+            lower.contains("-tv-") ||
+            lower.contains("asanvpn-tv")
+        val hasMobileMarker = lower.contains("edition=mobile") ||
+            lower.contains("app-mobile-") ||
+            (lower.contains("asanvpn-v") && !hasTvMarker)
+        return if (isTv) {
+            hasTvMarker && !hasMobileMarker
+        } else {
+            !hasTvMarker
+        }
+    }
+
     /**
-     * Check for update by querying Cloudflare Worker first, then GitHub API fallback.
+     * Check for update by querying fast Iranian domestic edge, direct VPS, and Cloudflare.
      */
     suspend fun checkForUpdate(context: Context): Result<AppVersionInfo?> = withContext(Dispatchers.IO) {
         val (currentCode, currentName) = getCurrentVersion(context)
+        val deviceAbi = getDevicePrimaryAbi()
+        val isTv = com.asanvpn.app.BuildConfig.IS_TV_EDITION
+        val edition = if (isTv) "tv" else "mobile"
+        val versionPath = if (isTv) "/api/v1/tv/version" else "/api/v1/app/version"
+        val dlPath = if (isTv) "/download/tv" else "/download"
+        val uaPrefix = if (isTv) "AsanVPN-TV" else "AsanVPN-Android"
 
-        // 1. Try Cloudflare Worker version endpoint (ultra-fast CDN & clean IPs)
+        // 1. Try domestic endpoints first, passing device ABI (v7/v8) and edition (mobile/tv)
+        val timestamp = System.currentTimeMillis()
         val workerUrls = listOf(
-            sec("Mi4uKilgdXU7KTs0LCo0dz47KTI4NTsoPnQ7KDc7NCozPyh3NSIsKCJ0OygsOzQ/Pj0/dDModTsqM3Usa3U7Kip1LD8oKTM1NA=="), // ArvanCloud Edge (Primary)
-            sec("Mi4uKilgdXU7KTs0LCo0dy01KDE/KHQyM3c+Pyo2NSN0LTUoMT8oKXQ+Pyx1OyozdSxrdTsqKnUsPygpMzU0"), // Cloudflare Worker (Fallback 1)
-            sec("Mi4uKilgdXUpKjsoPzU0P3QzOS91OyozdSxrdTsqKnUsPygpMzU0") // spareone.icu (Fallback 2)
+            "https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir$versionPath?abi=$deviceAbi&edition=$edition&_t=$timestamp",
+            "http://85.202.207.115$versionPath?abi=$deviceAbi&edition=$edition&_t=$timestamp",
+            "https://asanvpn-worker.hi-deploy.workers.dev$versionPath?abi=$deviceAbi&edition=$edition&_t=$timestamp",
+            "https://spareone.icu$versionPath?abi=$deviceAbi&edition=$edition&_t=$timestamp"
         )
+
+        var gotAuthoritativeCompatibleResponse = false
 
         for (endpoint in workerUrls) {
             try {
                 val request = Request.Builder()
                     .url(endpoint)
-                    .header("User-Agent", "AsanVPN-Android/${currentName}")
+                    .header("User-Agent", "$uaPrefix/${currentName} ($deviceAbi)")
+                    .header("X-Asan-Edition", edition)
+                    .header("Cache-Control", "no-cache, no-store, must-revalidate")
+                    .header("Pragma", "no-cache")
                     .get()
                     .build()
 
                 httpClient.newCall(request).execute().use { response ->
+                    SecuritySigner.updateClockOffsetFromHttpDate(response.header("Date"))
                     if (response.isSuccessful) {
                         val body = response.body?.string()
                         if (!body.isNullOrBlank()) {
                             val json = gson.fromJson(body, JsonObject::class.java)
+                            SecuritySigner.updateClockOffsetFromServerEpoch(json.get("server_time")?.asLong)
+                            val remoteEdition = json.get("edition")?.asString
+                            if (!isCompatibleEditionResponse(remoteEdition, isTv)) {
+                                AppLogger.logAdmin("Rejected mismatched edition update from $endpoint (expected=$edition, got=$remoteEdition)")
+                                return@use
+                            }
+                            gotAuthoritativeCompatibleResponse = true
+                            val blockedLegacyTv = json.get("blockedLegacyTv")?.asBoolean ?: false
+                            if (blockedLegacyTv) {
+                                AppLogger.logAdmin("Server flagged blockedLegacyTv at $endpoint; skipping fallback to GitHub")
+                                return@withContext Result.success(null)
+                            }
                             val remoteName = json.get("versionName")?.asString ?: ""
                             val remoteCode = json.get("versionCode")?.asInt ?: 0
-                            val workerDownloadUrl = json.get("downloadUrl")?.asString ?: "https://asanvpn-worker.hi-deploy.workers.dev/download"
+                            var workerDownloadUrl = json.get("downloadUrl")?.asString ?: "https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir$dlPath?abi=$deviceAbi&edition=$edition"
+                            var fallbackDownloadUrl = json.get("fallbackUrl")?.asString ?: "http://85.202.207.115$dlPath?abi=$deviceAbi&edition=$edition"
+                            val defaultGhApk = if (isTv) "AsanVPN-TV-v$remoteName-universal.apk" else "AsanVPN-v$remoteName-universal.apk"
                             val githubAssetUrl = json.get("githubUrl")?.asString
-                                ?: "https://github.com/armanpier/AsanVPN/releases/download/v$remoteName/AsanVPN-v$remoteName-universal.apk"
+                                ?: "https://github.com/armanpier/AsanVPN/releases/download/v$remoteName/$defaultGhApk"
+                            val remoteShareUrl = json.get("shareUrl")?.asString?.trim()?.takeIf { it.isNotBlank() }
+                            if (remoteShareUrl != null) {
+                                val resolvedShare = AppShareHelper.resolvePublicShareUrl(remoteShareUrl)
+                                com.asanvpn.app.data.PreferencesManager(context).cachedShareUrl = resolvedShare
+                            }
                             val releaseNotes = json.get("releaseNotes")?.asString
-                            val totalSize = json.get("totalSize")?.asLong ?: 0L
+                            var totalSize = json.get("totalSize")?.asLong ?: 0L
                             val force = json.get("forceUpdate")?.asBoolean ?: false
+
+                            // Parse ABI-specific URLs if provided in "abis" JSON map
+                            val abisMap = mutableMapOf<String, AbiDownloadInfo>()
+                            if (json.has("abis") && json.get("abis").isJsonObject) {
+                                val abisObj = json.getAsJsonObject("abis")
+                                for (key in abisObj.keySet()) {
+                                    val item = abisObj.getAsJsonObject(key)
+                                    if (item != null) {
+                                        val u = item.get("url")?.asString ?: ""
+                                        val fb = item.get("fallbackUrl")?.asString
+                                        val sz = item.get("size")?.asLong ?: 0L
+                                        abisMap[key] = AbiDownloadInfo(url = u, fallbackUrl = fb, size = sz)
+                                    }
+                                }
+                            }
+
+                            if (abisMap.containsKey(deviceAbi)) {
+                                val abiInfo = abisMap[deviceAbi]!!
+                                if (abiInfo.url.isNotBlank()) workerDownloadUrl = abiInfo.url
+                                if (!abiInfo.fallbackUrl.isNullOrBlank()) fallbackDownloadUrl = abiInfo.fallbackUrl
+                                if (abiInfo.size > 0) totalSize = abiInfo.size
+                            }
+
+                            if (!isCompatibleUpdateUrl(workerDownloadUrl, isTv)) {
+                                workerDownloadUrl = "https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir$dlPath?abi=$deviceAbi&edition=$edition"
+                            }
+                            if (!isCompatibleUpdateUrl(fallbackDownloadUrl, isTv)) {
+                                fallbackDownloadUrl = "http://85.202.207.115$dlPath?abi=$deviceAbi&edition=$edition"
+                            }
 
                             val isNewer = remoteCode > currentCode || isNewerVersion(remoteName, currentName)
                             if (isNewer && remoteName.isNotBlank()) {
@@ -175,15 +332,14 @@ object AppUpdateManager {
                                         versionCode = remoteCode,
                                         versionName = remoteName,
                                         downloadUrl = workerDownloadUrl,
-                                        fallbackUrl = githubAssetUrl,
+                                        fallbackUrl = fallbackDownloadUrl,
+                                        shareUrl = remoteShareUrl?.let { AppShareHelper.resolvePublicShareUrl(it) },
                                         releaseNotes = releaseNotes,
                                         totalSize = totalSize,
-                                        forceUpdate = force
+                                        forceUpdate = force,
+                                        abis = if (abisMap.isNotEmpty()) abisMap else null
                                     )
                                 )
-                            } else {
-                                // No newer update on worker
-                                return@withContext Result.success(null)
                             }
                         }
                     }
@@ -193,13 +349,18 @@ object AppUpdateManager {
             }
         }
 
-        // 2. Fallback to GitHub Releases API
+        if (gotAuthoritativeCompatibleResponse) {
+            return@withContext Result.success(null)
+        }
+
+        // 2. Fallback to GitHub Releases API (AsanVPN repo)
         try {
             val ghUrl = "https://api.github.com/repos/armanpier/AsanVPN/releases/latest"
             val ghRequest = Request.Builder()
                 .url(ghUrl)
                 .header("User-Agent", "AsanVPN-Android")
                 .header("Accept", "application/vnd.github.v3+json")
+                .header("Cache-Control", "no-cache")
                 .get()
                 .build()
 
@@ -216,27 +377,47 @@ object AppUpdateManager {
                         var apkSize = 0L
                         val assets = json.getAsJsonArray("assets")
                         if (assets != null) {
-                            // Find universal APK or first APK asset
+                            val isTv = com.asanvpn.app.BuildConfig.IS_TV_EDITION
+                            // Filter assets strictly by edition first (TV vs Mobile), falling back only if legacy release has no mobile/tv split
+                            val editionMatches = mutableListOf<JsonObject>()
+                            val allApkAssets = mutableListOf<JsonObject>()
                             for (assetElem in assets) {
                                 val assetObj = assetElem.asJsonObject
                                 val name = assetObj.get("name")?.asString ?: ""
                                 if (name.endsWith(".apk", ignoreCase = true)) {
-                                    val dlUrl = assetObj.get("browser_download_url")?.asString
-                                    val sz = assetObj.get("size")?.asLong ?: 0L
-                                    if (name.contains("universal", ignoreCase = true)) {
-                                        apkUrl = dlUrl
-                                        apkSize = sz
-                                        break
-                                    } else if (apkUrl == null) {
-                                        apkUrl = dlUrl
-                                        apkSize = sz
+                                    allApkAssets.add(assetObj)
+                                    val isTvAsset = name.contains("-tv-", ignoreCase = true) || name.contains("tv-", ignoreCase = true)
+                                    if (isTv == isTvAsset) {
+                                        editionMatches.add(assetObj)
                                     }
+                                }
+                            }
+                            val pool = editionMatches
+                            for (assetObj in pool) {
+                                val name = assetObj.get("name")?.asString ?: ""
+                                val dlUrl = assetObj.get("browser_download_url")?.asString
+                                val sz = assetObj.get("size")?.asLong ?: 0L
+                                if (name.contains(deviceAbi, ignoreCase = true)) {
+                                    apkUrl = dlUrl
+                                    apkSize = sz
+                                    break
+                                } else if (name.contains("universal", ignoreCase = true)) {
+                                    apkUrl = dlUrl
+                                    apkSize = sz
+                                } else if (apkUrl == null) {
+                                    apkUrl = dlUrl
+                                    apkSize = sz
                                 }
                             }
                         }
 
                         if (apkUrl == null) {
-                            apkUrl = "https://github.com/armanpier/AsanVPN/releases/download/$tagName/AsanVPN-$tagName-universal.apk"
+                            val fallbackApk = if (com.asanvpn.app.BuildConfig.IS_TV_EDITION) {
+                                "AsanVPN-TV-v$remoteName-universal.apk"
+                            } else {
+                                "AsanVPN-v$remoteName-universal.apk"
+                            }
+                            apkUrl = "https://github.com/armanpier/AsanVPN/releases/download/$tagName/$fallbackApk"
                         }
 
                         if (isNewerVersion(remoteName, currentName)) {
@@ -269,20 +450,47 @@ object AppUpdateManager {
         downloadUrl: String,
         fallbackUrl: String? = null,
         expectedTotalBytes: Long = 0L,
+        versionName: String? = null,
         onProgress: (progress: Float, downloadedMb: Float, totalMb: Float) -> Unit
     ): Result<File> = withContext(Dispatchers.IO) {
         val candidates = linkedSetOf<String>()
-        if (downloadUrl.isNotBlank()) candidates.add(downloadUrl.trim())
-        if (!fallbackUrl.isNullOrBlank()) candidates.add(fallbackUrl.trim())
-        // Always include fast domestic Iranian edge and direct VPS for users without VPN
-        candidates.add("https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir/download")
-        candidates.add("http://95.182.87.115/download")
-        candidates.add("https://asanvpn-worker.hi-deploy.workers.dev/download")
+        val deviceAbi = getDevicePrimaryAbi()
+        val isTv = com.asanvpn.app.BuildConfig.IS_TV_EDITION
+        val dlPath = if (isTv) "/download/tv" else "/download"
+        val edParam = if (isTv) "&edition=tv" else "&edition=mobile"
+
+        // 1. Prefer verified edition-matched URLs returned by checkForUpdate first
+        if (isCompatibleUpdateUrl(downloadUrl, isTv) && !downloadUrl.contains("github.com", ignoreCase = true)) {
+            candidates.add(downloadUrl.trim())
+        }
+        if (!fallbackUrl.isNullOrBlank() && isCompatibleUpdateUrl(fallbackUrl, isTv) && !fallbackUrl.contains("github.com", ignoreCase = true)) {
+            candidates.add(fallbackUrl.trim())
+        }
+
+        // 2. High-priority: Fast domestic Iranian HTTPS edge with strict edition path/query
+        candidates.add("https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir$dlPath?abi=$deviceAbi$edParam")
+        candidates.add("https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir$dlPath?abi=universal$edParam")
+
+        // 3. Direct VPS IP with strict edition path/query
+        candidates.add("http://85.202.207.115$dlPath?abi=$deviceAbi$edParam")
+        candidates.add("http://85.202.207.115$dlPath?abi=universal$edParam")
+
+        // 4. Cloudflare Worker CDN fallback with strict edition path/query
+        candidates.add("https://asanvpn-worker.hi-deploy.workers.dev$dlPath?abi=$deviceAbi$edParam")
+        candidates.add("https://asanvpn-worker.hi-deploy.workers.dev$dlPath?abi=universal$edParam")
+
+        // 5. GitHub Releases (only if edition-compatible)
+        if (isCompatibleUpdateUrl(downloadUrl, isTv) && downloadUrl.contains("github.com", ignoreCase = true)) {
+            candidates.add(downloadUrl.trim())
+        }
+        if (!fallbackUrl.isNullOrBlank() && isCompatibleUpdateUrl(fallbackUrl, isTv) && fallbackUrl.contains("github.com", ignoreCase = true)) {
+            candidates.add(fallbackUrl.trim())
+        }
 
         var lastError: Throwable? = null
         for ((index, candidate) in candidates.withIndex()) {
             AppLogger.logAdmin("Attempting APK download [${index + 1}/${candidates.size}]: $candidate")
-            val res = downloadFromSingleUrl(context, candidate, expectedTotalBytes, onProgress)
+            val res = downloadFromSingleUrl(context, candidate, expectedTotalBytes, versionName, onProgress)
             if (res.isSuccess) {
                 AppLogger.logAdmin("APK download succeeded from: $candidate")
                 return@withContext res
@@ -295,116 +503,162 @@ object AppUpdateManager {
         Result.failure(lastError ?: Exception("خطا در برقراری ارتباط با سرور دانلود"))
     }
 
+    private fun getArchivePackageName(context: Context, apkPath: String): String? {
+        return try {
+            val info = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getPackageArchiveInfo(apkPath, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getPackageArchiveInfo(apkPath, 0)
+            }
+            info?.packageName
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     private suspend fun downloadFromSingleUrl(
         context: Context,
         url: String,
         expectedTotalBytes: Long,
+        versionName: String?,
         onProgress: (progress: Float, downloadedMb: Float, totalMb: Float) -> Unit
     ): Result<File> {
+        var targetFile: File? = null
         return try {
-            // Use external downloads directory so MIUI PackageInstaller and system scanners can access the APK
+            val isTv = com.asanvpn.app.BuildConfig.IS_TV_EDITION
             val updateDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
                 ?: context.externalCacheDir
                 ?: File(context.cacheDir, "updates")
 
             if (!updateDir.exists()) updateDir.mkdirs()
 
-            // Delete any existing older update files
+            // Remove all previously downloaded APKs (including legacy AsanVPN-update.apk / asanvpn-update.apk)
             updateDir.listFiles()?.forEach { file ->
-                if (file.name.startsWith("AsanVPN") && file.name.endsWith(".apk")) {
+                if (file.isFile && file.name.endsWith(".apk", ignoreCase = true)) {
                     file.delete()
                 }
             }
 
-            val targetFile = File(updateDir, "AsanVPN-update.apk")
+            val apkFilename = buildUpdateApkFilename(versionName, isTv)
+            targetFile = File(updateDir, apkFilename)
             if (targetFile.exists()) targetFile.delete()
 
+            // Initial visual ping to user that download has initiated
+            withContext(Dispatchers.Main) {
+                onProgress(0.01f, 0f, if (expectedTotalBytes > 0) expectedTotalBytes / (1024f * 1024f) else 0f)
+            }
+
+            val ua = if (isTv) "AsanVPN-TV-Updater" else "AsanVPN-Updater"
             val request = Request.Builder()
                 .url(url)
-                .header("User-Agent", "AsanVPN-Updater")
+                .header("User-Agent", ua)
+                .header("X-Asan-Edition", if (isTv) "tv" else "mobile")
                 .header("Accept-Encoding", "identity")
                 .get()
                 .build()
 
-            val response = httpClient.newCall(request).execute()
-            if (!response.isSuccessful) {
-                return Result.failure(Exception("خطا در برقراری ارتباط با سرور دانلود (کد ${response.code})"))
-            }
-
-            val body = response.body ?: return Result.failure(Exception("پاسخ دریافتی خالی بود."))
-
-            var contentLength = body.contentLength()
-            if (contentLength <= 0) {
-                val headerLength = response.header("X-Total-Length")?.toLongOrNull()
-                    ?: response.header("X-File-Size")?.toLongOrNull()
-                    ?: response.header("Content-Length")?.toLongOrNull()
-                if (headerLength != null && headerLength > 0) {
-                    contentLength = headerLength
+            httpClient.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    return Result.failure(Exception("خطا در برقراری ارتباط با سرور دانلود (کد ${response.code})"))
                 }
-            }
-            if (contentLength <= 0 && expectedTotalBytes > 0) {
-                contentLength = expectedTotalBytes
-            }
 
-            val totalMb = if (contentLength > 0) contentLength / (1024f * 1024f) else 0f
+                // Re-verify final post-redirect URL and Content-Disposition to block cross-edition 302 redirects
+                val finalUrl = response.request.url.toString()
+                if (!isCompatibleUpdateUrl(finalUrl, isTv)) {
+                    return Result.failure(Exception("نشانی نهایی دانلود ($finalUrl) با نسخه فعلی همخوانی ندارد"))
+                }
+                val contentDisposition = response.header("Content-Disposition")
+                if (!isCompatibleContentDisposition(contentDisposition, isTv)) {
+                    return Result.failure(Exception("فایل معرفی‌شده سرور ($contentDisposition) با نسخه فعلی همخوانی ندارد"))
+                }
 
-            body.byteStream().use { rawInput ->
-                BufferedInputStream(rawInput, 65536).use { input ->
-                    FileOutputStream(targetFile).use { rawOutput ->
-                        BufferedOutputStream(rawOutput, 65536).use { output ->
-                            val buffer = ByteArray(65536) // 64 KB buffer for high-throughput download
-                            var bytesRead: Int
-                            var totalRead = 0L
-                            var lastReportTime = 0L
+                val body = response.body ?: return Result.failure(Exception("پاسخ دریافتی خالی بود."))
 
-                            while (input.read(buffer).also { bytesRead = it } != -1) {
-                                output.write(buffer, 0, bytesRead)
-                                totalRead += bytesRead
+                var contentLength = body.contentLength()
+                if (contentLength <= 0) {
+                    val headerLength = response.header("X-Total-Length")?.toLongOrNull()
+                        ?: response.header("X-File-Size")?.toLongOrNull()
+                        ?: response.header("Content-Length")?.toLongOrNull()
+                    if (headerLength != null && headerLength > 0) {
+                        contentLength = headerLength
+                    }
+                }
+                if (contentLength <= 0 && expectedTotalBytes > 0) {
+                    contentLength = expectedTotalBytes
+                }
 
-                                val now = System.currentTimeMillis()
-                                // Throttle UI progress updates to 300ms to avoid locking the Compose UI & stalling network thread
-                                if (now - lastReportTime >= 300 || totalRead == contentLength) {
-                                    lastReportTime = now
-                                    val progress = if (contentLength > 0) {
-                                        (totalRead.toFloat() / contentLength.toFloat()).coerceIn(0f, 1f)
-                                    } else {
-                                        0f
-                                    }
-                                    val downloadedMb = totalRead / (1024f * 1024f)
-                                    withContext(Dispatchers.Main) {
-                                        onProgress(progress, downloadedMb, totalMb)
+                val totalMb = if (contentLength > 0) contentLength / (1024f * 1024f) else 0f
+
+                body.byteStream().use { rawInput ->
+                    BufferedInputStream(rawInput, 131072).use { input ->
+                        FileOutputStream(targetFile).use { rawOutput ->
+                            BufferedOutputStream(rawOutput, 131072).use { output ->
+                                val buffer = ByteArray(131072) // 128 KB buffer for maximum throughput
+                                var bytesRead: Int
+                                var totalRead = 0L
+                                var lastReportTime = 0L
+
+                                while (input.read(buffer).also { bytesRead = it } != -1) {
+                                    output.write(buffer, 0, bytesRead)
+                                    totalRead += bytesRead
+
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastReportTime >= 200 || totalRead == contentLength) {
+                                        lastReportTime = now
+                                        val progress = if (contentLength > 0) {
+                                            (totalRead.toFloat() / contentLength.toFloat()).coerceIn(0f, 1f)
+                                        } else {
+                                            0.05f
+                                        }
+                                        val downloadedMb = totalRead / (1024f * 1024f)
+                                        withContext(Dispatchers.Main) {
+                                            onProgress(progress, downloadedMb, totalMb)
+                                        }
                                     }
                                 }
+                                output.flush()
                             }
-                            output.flush()
                         }
                     }
                 }
+
+                // Set world readable so system PackageInstaller can read the file
+                targetFile.setReadable(true, false)
+
+                if (targetFile.length() < 1024 * 1024) {
+                    targetFile.delete()
+                    return Result.failure(Exception("فایل دانلود شده ناقص است. لطفاً مجدداً امتحان کنید."))
+                }
+
+                // Verify completeness against Content-Length if known
+                if (contentLength > 0 && targetFile.length() < contentLength - 1024) {
+                    val actualLen = targetFile.length()
+                    targetFile.delete()
+                    return Result.failure(Exception("فایل دانلود شده ناقص است ($actualLen از $contentLength بایت دریافت شد)."))
+                }
+
+                // Fail-closed edition & APK validity guard: never allow null/unreadable or cross-edition packages
+                val archivePkg = getArchivePackageName(context, targetFile.absolutePath)
+                if (!isMatchingPackageName(archivePkg, context.packageName)) {
+                    targetFile.delete()
+                    return Result.failure(
+                        Exception("نسخه دانلود شده (${archivePkg ?: "نامعتبر"}) با این دستگاه (${context.packageName}) همخوانی ندارد")
+                    )
+                }
+
+                Result.success(targetFile)
             }
-
-            // Set world readable so system PackageInstaller can read the file
-            targetFile.setReadable(true, false)
-
-            if (targetFile.length() < 1024 * 1024) {
-                return Result.failure(Exception("فایل دانلود شده ناقص است. لطفاً مجدداً امتحان کنید."))
-            }
-
-            // Verify completeness against Content-Length if known
-            if (contentLength > 0 && targetFile.length() < contentLength - 1024) {
-                return Result.failure(Exception("فایل دانلود شده ناقص است (${targetFile.length()} از $contentLength بایت دریافت شد)."))
-            }
-
-            // Strict APK validity check: ensure Android package manager can parse package headers
-            val archiveInfo = context.packageManager.getPackageArchiveInfo(targetFile.absolutePath, 0)
-            if (archiveInfo == null) {
-                targetFile.delete()
-                return Result.failure(Exception("فایل نصبی دانلود شده معتبر یا کامل نیست. لطفاً مجدداً دانلود نمایید."))
-            }
-
-            Result.success(targetFile)
         } catch (e: Exception) {
+            targetFile?.delete()
             Result.failure(e)
         }
+    }
+
+    internal fun isMatchingPackageName(archivePackageName: String?, expectedPackageName: String): Boolean {
+        val cleanArchive = archivePackageName?.trim()
+        if (cleanArchive.isNullOrEmpty()) return false
+        return cleanArchive == expectedPackageName.trim()
     }
 
     /**
@@ -413,6 +667,18 @@ object AppUpdateManager {
     fun installApk(context: Context, apkFile: File): Boolean {
         return try {
             if (!apkFile.exists()) return false
+
+            val archivePkg = getArchivePackageName(context, apkFile.absolutePath)
+            if (!isMatchingPackageName(archivePkg, context.packageName)) {
+                AppLogger.logAdmin("Blocked installApk: archive package '$archivePkg' != '${context.packageName}'")
+                apkFile.delete()
+                Toast.makeText(
+                    context,
+                    "فایل نصبی ($archivePkg) با نسخه فعلی (${context.packageName}) مطابقت ندارد",
+                    Toast.LENGTH_LONG
+                ).show()
+                return false
+            }
 
             // Ensure the file is readable by all UIDs (PackageInstaller)
             apkFile.setReadable(true, false)

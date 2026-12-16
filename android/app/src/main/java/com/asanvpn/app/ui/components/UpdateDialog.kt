@@ -5,8 +5,10 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.CloudDownload
@@ -21,6 +23,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -45,6 +48,13 @@ fun UpdateDialog(
 ) {
     val colors = LuxuryTheme.colors
 
+    val configuration = LocalConfiguration.current
+    val isTv = rememberIsTv()
+    val screenHeight = configuration.screenHeightDp.dp
+    val screenWidth = configuration.screenWidthDp.dp
+    val isLandscapeTv = isTv || (screenWidth > screenHeight + 80.dp)
+    val isSmallScreen = !isLandscapeTv && (screenHeight < 680.dp || screenWidth <= 365.dp)
+
     val animatedProgress by animateFloatAsState(
         targetValue = downloadProgress,
         label = "update_download_progress"
@@ -63,26 +73,33 @@ fun UpdateDialog(
     ) {
         Box(
             modifier = Modifier
+                .widthIn(max = 540.dp)
                 .fillMaxWidth()
+                .heightIn(max = screenHeight * 0.94f)
                 .padding(horizontal = 4.dp)
-                .luxuryCushion(shape = RoundedCornerShape(28.dp), elevation = 12.dp)
-                .padding(22.dp)
+                .luxuryCushion(
+                    shape = RoundedCornerShape(if (isSmallScreen) 22.dp else 28.dp),
+                    elevation = 12.dp
+                )
+                .padding(if (isSmallScreen) 14.dp else 22.dp)
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp)
+                verticalArrangement = Arrangement.spacedBy(if (isSmallScreen) 10.dp else 16.dp)
             ) {
                 // Header 3D Icon Box
                 Box(
                     modifier = Modifier
-                        .size(68.dp)
+                        .size(if (isSmallScreen) 50.dp else 68.dp)
                         .luxuryWell(shape = CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(54.dp)
+                            .size(if (isSmallScreen) 38.dp else 54.dp)
                             .clip(CircleShape)
                             .background(
                                 if (isDownloadComplete) colors.jadeGreen.copy(alpha = 0.2f) else colors.skyBlue.copy(alpha = 0.2f)
@@ -93,7 +110,7 @@ fun UpdateDialog(
                             imageVector = if (isDownloadComplete) Icons.Default.CheckCircle else Icons.Default.SystemUpdate,
                             contentDescription = null,
                             tint = if (isDownloadComplete) colors.jadeGreen else colors.skyBlue,
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(if (isSmallScreen) 22.dp else 32.dp)
                         )
                     }
                 }
@@ -101,11 +118,11 @@ fun UpdateDialog(
                 // Title & Version Chip
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    verticalArrangement = Arrangement.spacedBy(if (isSmallScreen) 4.dp else 6.dp)
                 ) {
                     Text(
                         text = "به‌روزرسانی جدید موجود است",
-                        fontSize = 18.sp,
+                        fontSize = if (isSmallScreen) 15.sp else 18.sp,
                         fontWeight = FontWeight.Black,
                         color = colors.textPrimary,
                         textAlign = TextAlign.Center
@@ -122,6 +139,36 @@ fun UpdateDialog(
                             fontWeight = FontWeight.ExtraBold,
                             color = colors.skyBlue
                         )
+                    }
+
+                    if (versionInfo.forceUpdate) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .luxuryWell(shape = RoundedCornerShape(12.dp))
+                                .background(colors.coralRed.copy(alpha = 0.12f), RoundedCornerShape(12.dp))
+                                .padding(horizontal = 12.dp, vertical = 7.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Warning,
+                                    contentDescription = null,
+                                    tint = colors.coralRed,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Text(
+                                    text = "این به‌روزرسانی برای ادامه استفاده از برنامه الزامی است",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.coralRed,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -155,8 +202,13 @@ fun UpdateDialog(
                     }
 
                     Text(
-                        text = "آیا مایلید نسخه جدید هم‌اکنون به صورت مستقیم دریافت و نصب شود؟",
+                        text = if (versionInfo.forceUpdate) {
+                            "جهت برقراری ارتباط پایدار و استفاده از خدمات، برنامه را هم‌اکنون به نسخه جدید ارتقا دهید."
+                        } else {
+                            "آیا مایلید نسخه جدید هم‌اکنون به صورت مستقیم دریافت و نصب شود؟"
+                        },
                         fontSize = 13.sp,
+                        fontWeight = if (versionInfo.forceUpdate) FontWeight.Bold else FontWeight.Normal,
                         color = colors.textPrimary,
                         textAlign = TextAlign.Center,
                         lineHeight = 20.sp
@@ -266,10 +318,10 @@ fun UpdateDialog(
                     if (!versionInfo.forceUpdate && !isDownloading) {
                         TextButton(
                             onClick = onDismiss,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f).tvFocusHighlight(shape = RoundedCornerShape(12.dp), glowColor = colors.coralRed)
                         ) {
                             Text(
-                                text = "بعداً",
+                                text = "فعلاً نه",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = colors.textSecondary
@@ -280,8 +332,9 @@ fun UpdateDialog(
                     if (!isDownloading && !isDownloadComplete) {
                         Button(
                             onClick = onConfirmUpdate,
-                            modifier = Modifier.weight(1.5f),
-                            colors = ButtonDefaults.buttonColors(containerColor = colors.jadeGreen),
+                            modifier = (if (versionInfo.forceUpdate) Modifier.fillMaxWidth() else Modifier.weight(1.5f))
+                                .tvFocusHighlight(shape = RoundedCornerShape(16.dp), glowColor = if (versionInfo.forceUpdate) colors.coralRed else colors.jadeGreen),
+                            colors = ButtonDefaults.buttonColors(containerColor = if (versionInfo.forceUpdate) colors.coralRed else colors.jadeGreen),
                             shape = RoundedCornerShape(16.dp)
                         ) {
                             Icon(
@@ -291,7 +344,7 @@ fun UpdateDialog(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "دانلود و نصب",
+                                text = if (versionInfo.forceUpdate) "به‌روزرسانی الزامی و نصب" else "بله، به‌روزرسانی شود",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = Color.White
@@ -302,10 +355,16 @@ fun UpdateDialog(
                     if (isDownloadComplete) {
                         Button(
                             onClick = onInstallApk,
-                            modifier = Modifier.weight(1.5f),
+                            modifier = Modifier.fillMaxWidth(),
                             colors = ButtonDefaults.buttonColors(containerColor = colors.jadeGreen),
                             shape = RoundedCornerShape(16.dp)
                         ) {
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = "نصب نسخه جدید",
                                 fontSize = 13.sp,

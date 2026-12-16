@@ -340,119 +340,102 @@ export default {
       }), { headers: corsHeaders });
     }
 
-    // App Version & In-App Update API Endpoint
-    if ((path === '/api/v1/app/version' || path === '/api/v1/version' || path === '/version') && (request.method === 'GET' || request.method === 'HEAD')) {
-      let rawMeta = null;
+    // App Version & In-App Update API Endpoint (Zero-KV Proxy to VPS SSOT, separated TV vs Mobile)
+    const isTvVersionPath = (path === '/api/v1/tv/version' || path === '/api/v1/app/tv/version');
+    if ((isTvVersionPath || path === '/api/v1/app/version' || path === '/api/v1/version' || path === '/version') && (request.method === 'GET' || request.method === 'HEAD')) {
+      const urlObj = new URL(request.url);
+      const reqUa = request.headers.get('User-Agent') || '';
+      const reqXEd = (request.headers.get('X-Asan-Edition') || '').toLowerCase();
+      const isTvReq = isTvVersionPath || (urlObj.searchParams.get('edition') || '').toLowerCase() === 'tv' || reqUa.includes('AsanVPN-TV') || reqUa.includes('-TV') || reqXEd === 'tv';
+      const edNorm = isTvReq ? 'tv' : 'mobile';
       try {
-        rawMeta = await env.VPN_USERS.get('apk_meta');
-      } catch (kvErr) {}
-
-      let version = "1.3.12";
-      let versionCode = 18;
-      let changelog = "طراحی سه‌بعدی لوکس جدید با دو تم روشن و تاریک (Porcelain و Obsidian)، گوی مغناطیسی چندلایه، پایداری بالاتر اتصال";
-      let totalSize = 60619980;
-      let githubUrl = "https://github.com/armanpier/AsanVPN/releases/download/v1.3.12/AsanVPN-v1.3.12-universal.apk";
-
-      if (rawMeta) {
-        try {
-          const meta = JSON.parse(rawMeta);
-          if (meta.versionCode && meta.versionCode > versionCode) {
-            version = meta.version;
-            versionCode = meta.versionCode;
-            if (meta.total_size) totalSize = meta.total_size;
-            if (meta.changelog) changelog = meta.changelog;
-            if (meta.github_url) githubUrl = meta.github_url;
+        const vpsUrl = new URL(url.pathname + url.search, 'http://85.202.207.115.sslip.io');
+        const vpsResp = await fetch(vpsUrl.toString(), {
+          method: request.method,
+          headers: {
+            'User-Agent': reqUa || (isTvReq ? 'AsanVPN-TV-Proxy' : 'AsanVPN-Proxy'),
+            'X-Asan-Edition': edNorm,
+            'X-Edge-Secret': 'asanvpn-edge-internal-secret-2026'
           }
-        } catch (e) {}
-      }
+        });
+        if (vpsResp.ok) {
+          const data = await vpsResp.text();
+          return new Response(data, {
+            headers: {
+              'Content-Type': 'application/json',
+              'Access-Control-Allow-Origin': '*',
+              'Cache-Control': 'no-cache, no-store, must-revalidate',
+              'Vary': 'User-Agent, X-Asan-Edition'
+            }
+          });
+        }
+      } catch (proxyErr) {}
+
+      // Fallback if VPS proxy fails (strictly separated TV vs Mobile)
+      const fallbackAbi = urlObj.searchParams.get('abi') || 'universal';
+      const dlPath = isTvReq ? '/download/tv' : '/download';
       return new Response(JSON.stringify({
         success: true,
-        versionName: version,
-        versionCode: versionCode,
-        totalSize: totalSize,
-        downloadUrl: "https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir/download",
-        fallbackUrl: "http://95.182.87.115/download",
-        githubUrl: githubUrl,
-        releaseNotes: changelog,
+        edition: edNorm,
+        versionName: "1.4.9",
+        versionCode: 115,
+        forceUpdate: false,
+        totalSize: isTvReq ? 85856002 : 85858566,
+        downloadUrl: `https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir${dlPath}?abi=${encodeURIComponent(fallbackAbi)}&edition=${edNorm}`,
+        fallbackUrl: `http://85.202.207.115${dlPath}?abi=${encodeURIComponent(fallbackAbi)}&edition=${edNorm}`,
+        githubUrl: isTvReq
+          ? "https://github.com/armanpier/AsanVPN/releases/download/v1.4.9/AsanVPN-TV-v1.4.9-universal.apk"
+          : "https://github.com/armanpier/AsanVPN/releases/download/v1.4.9/AsanVPN-v1.4.9-universal.apk",
+        releaseNotes: isTvReq ? "نسخه اختصاصی Android TV" : "نسخه اندروید",
         publishedAt: Math.floor(Date.now() / 1000)
       }), {
         headers: {
           'Content-Type': 'application/json',
           'Access-Control-Allow-Origin': '*',
-          'Cache-Control': 'no-cache, no-store, must-revalidate'
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+          'Vary': 'User-Agent, X-Asan-Edition'
         }
       });
     }
 
-    // Direct APK Download Endpoint (Hosted directly on Cloudflare Worker CDN with Fast CDN Redirect)
-    if ((path === '/download' || path === '/AsanVPN.apk' || path === '/apk') && (request.method === 'GET' || request.method === 'HEAD')) {
-      let rawMeta = null;
-      try {
-        rawMeta = await env.VPN_USERS.get('apk_meta');
-      } catch (kvErr) {}
-
-      let meta = null;
-      if (rawMeta) {
-        try { meta = JSON.parse(rawMeta); } catch (e) {}
-      }
-
+    // Direct APK Download Endpoint (Preserves /download/tv & edition=tv cleanly)
+    if ((path === '/download' || path === '/download/tv' || path === '/downloads/tv' || path === '/AsanVPN.apk' || path === '/apk' || path.startsWith('/download/') || path.startsWith('/downloads/')) && (request.method === 'GET' || request.method === 'HEAD')) {
       const urlObj = new URL(request.url);
-      const forceKv = urlObj.searchParams.get('source') === 'kv';
-      const domesticUrl = "https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir/download";
-      const targetGithubUrl = (meta && meta.versionCode && meta.versionCode >= 18 && meta.github_url) || "https://github.com/armanpier/AsanVPN/releases/download/v1.3.12/AsanVPN-v1.3.12-universal.apk";
-
-      // If source=github is explicitly requested, redirect to GitHub
-      if (urlObj.searchParams.get('source') === 'github') {
-        return Response.redirect(targetGithubUrl, 302);
+      const reqUa = request.headers.get('User-Agent') || '';
+      const reqXEd = (request.headers.get('X-Asan-Edition') || '').toLowerCase();
+      let abi = urlObj.searchParams.get('abi') || '';
+      if (!abi) {
+        if (path.startsWith('/download/tv/')) abi = path.replace('/download/tv/', '').replace(/^\/+|\/+$/g, '');
+        else if (path.startsWith('/downloads/tv/')) abi = path.replace('/downloads/tv/', '').replace(/^\/+|\/+$/g, '');
+        else if (path.startsWith('/download/') && path !== '/download/tv') abi = path.replace('/download/', '').replace(/^\/+|\/+$/g, '');
       }
+      const isTvReq =
+        path === '/download/tv' ||
+        path === '/downloads/tv' ||
+        path.startsWith('/download/tv/') ||
+        path.startsWith('/downloads/tv/') ||
+        (urlObj.searchParams.get('edition') || '').toLowerCase() === 'tv' ||
+        abi.toLowerCase() === 'tv' ||
+        reqXEd === 'tv' ||
+        reqUa.includes('AsanVPN-TV') ||
+        reqUa.includes('-TV');
+      if (abi.toLowerCase() === 'tv') abi = '';
+      const dlPath = isTvReq ? '/download/tv' : '/download';
+      const query = new URLSearchParams();
+      if (abi) query.set('abi', abi);
+      query.set('edition', isTvReq ? 'tv' : 'mobile');
+      const domesticUrl = `https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir${dlPath}?${query.toString()}`;
+      const targetGithubUrl = isTvReq
+        ? "https://github.com/armanpier/AsanVPN/releases/download/v1.4.9/AsanVPN-TV-v1.4.9-universal.apk"
+        : "https://github.com/armanpier/AsanVPN/releases/download/v1.4.9/AsanVPN-v1.4.9-universal.apk";
 
-      // If not explicitly forced to KV, redirect to Iranian domestic high-speed ArvanCloud Edge (no VPN required, ping <20ms)
-      if (!forceKv) {
-        return Response.redirect(domesticUrl, 302);
-      }
-
-      if (!meta) {
-        return Response.redirect(targetGithubUrl, 302);
-      }
-
-      if (request.method === 'HEAD') {
-        return new Response(null, {
-          headers: {
-            'Content-Type': 'application/vnd.android.package-archive',
-            'Content-Disposition': `attachment; filename="${meta.filename || 'AsanVPN.apk'}"`,
-            'Content-Length': meta.total_size.toString(),
-            'Cache-Control': 'public, max-age=86400',
-            'Access-Control-Allow-Origin': '*'
-          }
-        });
-      }
-
-      // Stream concatenated chunks sequentially
-      const { readable, writable } = new TransformStream();
-      (async () => {
-        const writer = writable.getWriter();
-        try {
-          for (let i = 0; i < meta.total_chunks; i++) {
-            const chunk = await env.VPN_USERS.get(`apk_chunk_${i}`, { type: 'arrayBuffer' });
-            if (chunk) {
-              await writer.write(new Uint8Array(chunk));
-            }
-          }
-        } catch (streamErr) {
-          console.error('Error streaming APK chunk:', streamErr);
-        } finally {
-          await writer.close();
-        }
-      })();
-
-      return new Response(readable, {
+      const redirectTarget = urlObj.searchParams.get('source') === 'github' ? targetGithubUrl : domesticUrl;
+      return new Response(null, {
+        status: 302,
         headers: {
-          'Content-Type': 'application/vnd.android.package-archive',
-          'Content-Disposition': `attachment; filename="${meta.filename || 'AsanVPN.apk'}"`,
-          'Content-Length': meta.total_size.toString(),
-          'X-Total-Length': meta.total_size.toString(),
-          'X-File-Size': meta.total_size.toString(),
-          'Cache-Control': 'public, max-age=86400',
+          'Location': redirectTarget,
+          'Cache-Control': 'no-cache, no-store, must-revalidate',
+          'Vary': 'User-Agent, X-Asan-Edition',
           'Access-Control-Allow-Origin': '*'
         }
       });
@@ -465,9 +448,9 @@ export default {
     // ZERO-KV PROXY: Forward all /api/* requests to VPS SSOT Primary
     // (Bypasses all Cloudflare KV limits, CPU limits, and rate limits)
     // -------------------------------------------------------------
-    if (path.startsWith('/api/') && path !== '/api/debug-headers' && path !== '/api/v1/app/version' && path !== '/api/v1/version' && path !== '/version') {
+    if (path.startsWith('/api/') && path !== '/api/debug-headers' && path !== '/api/v1/app/version' && path !== '/api/v1/tv/version' && path !== '/api/v1/app/tv/version' && path !== '/api/v1/version' && path !== '/version') {
       try {
-        const vpsUrl = new URL(url.pathname + url.search, 'http://95.182.87.115.sslip.io');
+        const vpsUrl = new URL(url.pathname + url.search, 'http://85.202.207.115.sslip.io');
         const outgoingHeaders = new Headers(request.headers);
         outgoingHeaders.set('X-Edge-Secret', 'asanvpn-edge-internal-secret-2026');
         
@@ -1116,7 +1099,15 @@ export default {
         }
 
         const user = JSON.parse(raw);
-        if (body.name !== undefined) user.name = body.name;
+        // u.name is immutable once created to keep panel usernames in sync.
+        if (!user.name) {
+          user.name = PanelManager.generateSafeUsername({
+            name: body.name || '',
+            pin,
+            source: body.source || (body.telegram_id ? 'telegram' : 'admin'),
+            telegram_id: body.telegram_id,
+          });
+        }
 
         const manualUrls = (body.upstream_sub_url !== undefined && body.upstream_sub_url.trim())
           ? String(body.upstream_sub_url).split(/[\r\n,]+/).map(u => u.trim()).filter(Boolean)
@@ -1260,9 +1251,16 @@ export default {
           trafficBytes = parseInt(body.traffic_total_bytes, 10);
         }
 
+        const canonicalName = PanelManager.generateSafeUsername({
+          name: body.name || '',
+          pin,
+          source: body.source || (body.telegram_id ? 'telegram' : 'admin'),
+          telegram_id: body.telegram_id,
+        });
         let userRecord = {
           pin: pin,
-          name: body.name || 'کاربر جدید',
+          name: canonicalName,
+          source: body.source || (body.telegram_id ? 'telegram' : 'admin'),
           panel_type: rawUrls.length > 1 ? 'multi' : (body.panel_type || 'raw'),
           upstream_sub_url: rawUrls.join('\n'),
           upstream_sub_urls: rawUrls,
@@ -1288,7 +1286,7 @@ export default {
           ? body.panel_ids
           : activePanelIds;
 
-        userRecord = await PanelManager.assignPanelsToUser(env, userRecord, targetPanelIds, rawUrls);
+        userRecord = await PanelManager.assignPanelsToUser(env, userRecord, targetPanelIds, rawUrls, null, true);
 
         // Live calculation of traffic & expiry from panels
         if (Array.isArray(userRecord.upstream_sub_urls) && userRecord.upstream_sub_urls.length > 0) {

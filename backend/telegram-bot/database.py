@@ -5,11 +5,14 @@ from config import DB_PATH, ADMIN_IDS
 
 logger = logging.getLogger("Database")
 
-# Initial Default Plans as requested:
-# 10 GB   70T
-# 20 GB   130T
-# 30 GB   190T
-# 40 GB   260T
+# Initial Default Plans:
+# Normal: 5,000 Toman per GB (10GB=50T, 20GB=100T, 30GB=150T, 40GB=200T)
+# VIP:    7,000 Toman per GB (10GB=70T, 20GB=140T, 30GB=210T, 40GB=280T)
+# Unlimited 2-User: 350,000 Toman / month (0 GB = Unlimited, 2 devices)
+DEFAULT_NORMAL_PRICE_PER_GB = 5000
+DEFAULT_VIP_PRICE_PER_GB = 7000
+DEFAULT_UNLIMITED_2U_PRICE = 350000
+
 DEFAULT_PLANS = [
     {
         "id": "plan_10g",
@@ -17,9 +20,10 @@ DEFAULT_PLANS = [
         "days": 30,
         "traffic_gb": 10,
         "max_devices": 2,
-        "price_toman": 70000,
+        "price_toman": 50000,
         "is_active": 1,
-        "sort_order": 1
+        "sort_order": 1,
+        "tier": "normal"
     },
     {
         "id": "plan_20g",
@@ -27,9 +31,10 @@ DEFAULT_PLANS = [
         "days": 30,
         "traffic_gb": 20,
         "max_devices": 2,
-        "price_toman": 130000,
+        "price_toman": 100000,
         "is_active": 1,
-        "sort_order": 2
+        "sort_order": 2,
+        "tier": "normal"
     },
     {
         "id": "plan_30g",
@@ -37,9 +42,10 @@ DEFAULT_PLANS = [
         "days": 30,
         "traffic_gb": 30,
         "max_devices": 2,
-        "price_toman": 190000,
+        "price_toman": 150000,
         "is_active": 1,
-        "sort_order": 3
+        "sort_order": 3,
+        "tier": "normal"
     },
     {
         "id": "plan_40g",
@@ -47,9 +53,65 @@ DEFAULT_PLANS = [
         "days": 30,
         "traffic_gb": 40,
         "max_devices": 2,
-        "price_toman": 260000,
+        "price_toman": 200000,
         "is_active": 1,
-        "sort_order": 4
+        "sort_order": 4,
+        "tier": "normal"
+    },
+    {
+        "id": "plan_vip_10g",
+        "title": "۱۰ گیگابایت VIP (۱ ماهه)",
+        "days": 30,
+        "traffic_gb": 10,
+        "max_devices": 2,
+        "price_toman": 70000,
+        "is_active": 1,
+        "sort_order": 11,
+        "tier": "vip"
+    },
+    {
+        "id": "plan_vip_20g",
+        "title": "۲۰ گیگابایت VIP (۱ ماهه)",
+        "days": 30,
+        "traffic_gb": 20,
+        "max_devices": 2,
+        "price_toman": 140000,
+        "is_active": 1,
+        "sort_order": 12,
+        "tier": "vip"
+    },
+    {
+        "id": "plan_vip_30g",
+        "title": "۳۰ گیگابایت VIP (۱ ماهه)",
+        "days": 30,
+        "traffic_gb": 30,
+        "max_devices": 2,
+        "price_toman": 210000,
+        "is_active": 1,
+        "sort_order": 13,
+        "tier": "vip"
+    },
+    {
+        "id": "plan_vip_40g",
+        "title": "۴۰ گیگابایت VIP (۱ ماهه)",
+        "days": 30,
+        "traffic_gb": 40,
+        "max_devices": 2,
+        "price_toman": 280000,
+        "is_active": 1,
+        "sort_order": 14,
+        "tier": "vip"
+    },
+    {
+        "id": "plan_unlimited_2u",
+        "title": "نامحدود دو کاربره (۱ ماهه)",
+        "days": 30,
+        "traffic_gb": 0,
+        "max_devices": 2,
+        "price_toman": DEFAULT_UNLIMITED_2U_PRICE,
+        "is_active": 1,
+        "sort_order": 20,
+        "tier": "unlimited"
     }
 ]
 
@@ -73,7 +135,9 @@ DEFAULT_SETTINGS = {
     "notify_admin_on_renew": "1",
     "notify_user_on_sale": "1",
     "maintenance_mode": "0",
-    "admin_bypass_payment": "1"
+    "admin_bypass_payment": "1",
+    "normal_price_per_gb": str(DEFAULT_NORMAL_PRICE_PER_GB),
+    "vip_price_per_gb": str(DEFAULT_VIP_PRICE_PER_GB)
 }
 
 class BotDatabase:
@@ -137,9 +201,16 @@ class BotDatabase:
                     max_devices INTEGER NOT NULL DEFAULT 2,
                     price_toman INTEGER NOT NULL,
                     is_active INTEGER NOT NULL DEFAULT 1,
-                    sort_order INTEGER NOT NULL DEFAULT 0
+                    sort_order INTEGER NOT NULL DEFAULT 0,
+                    tier TEXT NOT NULL DEFAULT 'normal'
                 )
             """)
+
+            # Safe schema migration for existing DBs without 'tier' column
+            async with db.execute("PRAGMA table_info(plans)") as cur:
+                cols = {r[1] for r in await cur.fetchall()}
+            if "tier" not in cols:
+                await db.execute("ALTER TABLE plans ADD COLUMN tier TEXT NOT NULL DEFAULT 'normal'")
 
             # Settings table (Key-Value)
             await db.execute("""
@@ -176,18 +247,74 @@ class BotDatabase:
                     if await cur.fetchone() is None:
                         await db.execute("INSERT INTO settings (key, value) VALUES (?, ?)", (k, v))
 
-            # Seed default plans if empty
+            # Seed default plans if empty, or perform one-time migration to Normal (5T/GB) + VIP (7T/GB)
             async with db.execute("SELECT COUNT(*) FROM plans") as cur:
                 count_row = await cur.fetchone()
-                if count_row and count_row[0] == 0:
-                    for p in DEFAULT_PLANS:
+                is_empty = not count_row or count_row[0] == 0
+
+            async with db.execute("SELECT value FROM settings WHERE key = 'tier_pricing_seeded_v1'") as cur:
+                seeded_row = await cur.fetchone()
+                tier_seeded = (seeded_row is not None and seeded_row[0] == "1")
+
+            if is_empty:
+                for p in DEFAULT_PLANS:
+                    await db.execute("""
+                        INSERT INTO plans (id, title, days, traffic_gb, max_devices, price_toman, is_active, sort_order, tier)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, (
+                        p["id"], p["title"], p["days"], p["traffic_gb"],
+                        p["max_devices"], p["price_toman"], p["is_active"], p["sort_order"], p["tier"]
+                    ))
+                await db.execute(
+                    "INSERT OR REPLACE INTO settings (key, value) VALUES ('tier_pricing_seeded_v1', '1')"
+                )
+            elif not tier_seeded:
+                # Update standard plan prices to 5,000 Toman/GB & ensure VIP plans exist at 7,000 Toman/GB once
+                for p in DEFAULT_PLANS:
+                    if p["tier"] == "normal":
                         await db.execute("""
-                            INSERT INTO plans (id, title, days, traffic_gb, max_devices, price_toman, is_active, sort_order)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                            UPDATE plans
+                            SET price_toman = ?, tier = 'normal'
+                            WHERE id = ?
+                        """, (p["price_toman"], p["id"]))
+                    else:
+                        await db.execute("""
+                            INSERT OR IGNORE INTO plans (id, title, days, traffic_gb, max_devices, price_toman, is_active, sort_order, tier)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """, (
                             p["id"], p["title"], p["days"], p["traffic_gb"],
-                            p["max_devices"], p["price_toman"], p["is_active"], p["sort_order"]
+                            p["max_devices"], p["price_toman"], p["is_active"], p["sort_order"], p["tier"]
                         ))
+                await db.execute(
+                    "INSERT OR REPLACE INTO settings (key, value) VALUES ('normal_price_per_gb', ?)",
+                    (str(DEFAULT_NORMAL_PRICE_PER_GB),)
+                )
+                await db.execute(
+                    "INSERT OR REPLACE INTO settings (key, value) VALUES ('vip_price_per_gb', ?)",
+                    (str(DEFAULT_VIP_PRICE_PER_GB),)
+                )
+                await db.execute(
+                    "INSERT OR REPLACE INTO settings (key, value) VALUES ('tier_pricing_seeded_v1', '1')"
+                )
+
+            # One-time seed for Unlimited 2-user plan (350,000 Toman/month)
+            async with db.execute("SELECT value FROM settings WHERE key = 'unlimited_plan_seeded_v1'") as cur:
+                unl_row = await cur.fetchone()
+                unl_seeded = (unl_row is not None and unl_row[0] == "1")
+            if not unl_seeded:
+                unl_plan = next((p for p in DEFAULT_PLANS if p["id"] == "plan_unlimited_2u"), None)
+                if unl_plan:
+                    await db.execute("""
+                        INSERT OR IGNORE INTO plans (id, title, days, traffic_gb, max_devices, price_toman, is_active, sort_order, tier)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, (
+                        unl_plan["id"], unl_plan["title"], unl_plan["days"], unl_plan["traffic_gb"],
+                        unl_plan["max_devices"], unl_plan["price_toman"], unl_plan["is_active"],
+                        unl_plan["sort_order"], unl_plan["tier"]
+                    ))
+                await db.execute(
+                    "INSERT OR REPLACE INTO settings (key, value) VALUES ('unlimited_plan_seeded_v1', '1')"
+                )
 
             # Seed default bot admins ONLY IF bot_admins table is completely empty (initial bootstrap)
             async with db.execute("SELECT COUNT(*) FROM bot_admins") as cur:
@@ -211,6 +338,7 @@ class BotDatabase:
                 rows = await cur.fetchall()
                 self.admin_ids_cache = {93795023} | {r[0] for r in rows}
 
+            await db.commit()
             logger.info(f"Database initialized successfully. Active bot admins: {self.admin_ids_cache}")
 
     # ---------------- SETTINGS ----------------
@@ -236,14 +364,21 @@ class BotDatabase:
                 return {r["key"]: r["value"] for r in rows}
 
     # ---------------- PLANS ----------------
-    async def get_plans(self, active_only: bool = True) -> list:
+    async def get_plans(self, active_only: bool = True, tier: str = None) -> list:
         async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
             db.row_factory = aiosqlite.Row
-            query = "SELECT * FROM plans"
+            conditions = []
+            params = []
             if active_only:
-                query += " WHERE is_active = 1"
+                conditions.append("is_active = 1")
+            if tier in ("normal", "vip", "unlimited"):
+                conditions.append("COALESCE(tier, 'normal') = ?")
+                params.append(tier)
+            query = "SELECT * FROM plans"
+            if conditions:
+                query += " WHERE " + " AND ".join(conditions)
             query += " ORDER BY sort_order ASC, price_toman ASC"
-            async with db.execute(query) as cur:
+            async with db.execute(query, params) as cur:
                 rows = await cur.fetchall()
                 return [dict(r) for r in rows]
 
@@ -254,11 +389,12 @@ class BotDatabase:
                 row = await cur.fetchone()
                 return dict(row) if row else None
 
-    async def add_or_update_plan(self, plan_id: str, title: str, days: int, traffic_gb: int, max_devices: int, price_toman: int, is_active: int = 1, sort_order: int = 0):
+    async def add_or_update_plan(self, plan_id: str, title: str, days: int, traffic_gb: int, max_devices: int, price_toman: int, is_active: int = 1, sort_order: int = 0, tier: str = "normal"):
+        norm_tier = "vip" if str(tier).lower() == "vip" else "normal"
         async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
             await db.execute("""
-                INSERT INTO plans (id, title, days, traffic_gb, max_devices, price_toman, is_active, sort_order)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO plans (id, title, days, traffic_gb, max_devices, price_toman, is_active, sort_order, tier)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     title = excluded.title,
                     days = excluded.days,
@@ -266,9 +402,30 @@ class BotDatabase:
                     max_devices = excluded.max_devices,
                     price_toman = excluded.price_toman,
                     is_active = excluded.is_active,
-                    sort_order = excluded.sort_order
-            """, (plan_id, title, days, traffic_gb, max_devices, price_toman, is_active, sort_order))
+                    sort_order = excluded.sort_order,
+                    tier = excluded.tier
+            """, (plan_id, title, days, traffic_gb, max_devices, price_toman, is_active, sort_order, norm_tier))
             await db.commit()
+
+    async def update_tier_price_per_gb(self, tier: str, price_per_gb: int) -> int:
+        norm_tier = "vip" if str(tier).lower() == "vip" else "normal"
+        setting_key = "vip_price_per_gb" if norm_tier == "vip" else "normal_price_per_gb"
+        async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
+            await db.execute(
+                "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (setting_key, str(int(price_per_gb)))
+            )
+            cur = await db.execute(
+                """
+                UPDATE plans
+                SET price_toman = traffic_gb * ?
+                WHERE COALESCE(tier, 'normal') = ? AND traffic_gb > 0
+                """,
+                (int(price_per_gb), norm_tier)
+            )
+            updated_count = cur.rowcount or 0
+            await db.commit()
+            return updated_count
 
     async def delete_plan(self, plan_id: str):
         async with aiosqlite.connect(self.db_path, timeout=15.0) as db:

@@ -203,10 +203,14 @@ export function getAdminDashboardHtml() {
           <span id="login-btn-text">ورود به داشبورد</span>
           <i id="login-btn-icon" class="fa-solid fa-arrow-left"></i>
         </button>
-        <div class="mt-4 pt-4 border-t border-slate-800 text-center">
-          <a href="/download" download="AsanVPN.apk" class="inline-flex items-center gap-2 text-xs font-semibold text-emerald-400 hover:text-emerald-300 hover:underline">
+        <div class="mt-4 pt-4 border-t border-slate-800 text-center flex flex-col gap-2">
+          <a href="/download" download="AsanVPN.apk" class="inline-flex items-center justify-center gap-2 text-xs font-semibold text-emerald-400 hover:text-emerald-300 hover:underline">
             <i class="fa-solid fa-cloud-arrow-down text-sm"></i>
-            <span>دانلود مستقیم اپلیکیشن اندروید (نسخه ۱.۳.۲)</span>
+            <span id="login-apk-download-label">دانلود مستقیم اپلیکیشن اندروید موبایل (آخرین نسخه)</span>
+          </a>
+          <a href="/download/tv" download="AsanVPN-TV.apk" class="inline-flex items-center justify-center gap-2 text-xs font-semibold text-cyan-400 hover:text-cyan-300 hover:underline">
+            <i class="fa-solid fa-tv text-sm"></i>
+            <span>دانلود نسخه اختصاصی Android TV</span>
           </a>
         </div>
       </div>
@@ -248,10 +252,18 @@ export function getAdminDashboardHtml() {
 
       <!-- ACTION BUTTONS -->
       <div class="flex items-center flex-wrap gap-1.5 sm:gap-2 w-full sm:w-auto justify-end">
-        <a href="/download" download="AsanVPN.apk" title="دانلود مستقیم فایل نصبی اندروید (نسخه ۱.۳.۴)" class="bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 text-xs font-bold px-2 sm:px-3 py-1.5 sm:py-2 rounded-xl transition flex items-center gap-1">
+        <a id="nav-apk-download-btn" href="/download" download="AsanVPN.apk" title="دانلود مستقیم فایل نصبی اندروید موبایل (آخرین نسخه)" class="bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300 text-xs font-bold px-2 sm:px-3 py-1.5 sm:py-2 rounded-xl transition flex items-center gap-1">
           <i class="fa-solid fa-download"></i>
-          <span class="hidden md:inline">دانلود APK</span>
+          <span id="nav-apk-download-label" class="hidden md:inline">دانلود APK</span>
         </a>
+        <a id="nav-tv-download-btn" href="/download/tv" download="AsanVPN-TV.apk" title="دانلود نسخه اختصاصی Android TV" class="bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/40 text-cyan-300 text-xs font-bold px-2 sm:px-3 py-1.5 sm:py-2 rounded-xl transition flex items-center gap-1">
+          <i class="fa-solid fa-tv"></i>
+          <span class="hidden md:inline">دانلود TV APK</span>
+        </a>
+        <button onclick="openAppUpdateModal()" title="تنظیمات نسخه و نحوه انتشار آپدیت برنامه (اجباری / اختیاری)" class="bg-cyan-600/20 hover:bg-cyan-600/30 border border-cyan-500/30 text-cyan-300 text-xs font-medium p-1.5 sm:px-3 sm:py-2 rounded-xl transition flex items-center gap-1">
+          <i class="fa-solid fa-cloud-arrow-up"></i>
+          <span class="hidden md:inline">تنظیمات آپدیت</span>
+        </button>
         <button onclick="syncAllPanels()" id="sync-all-btn" title="همگام‌سازی فوری با تمامی پنل‌ها" class="bg-indigo-600/20 hover:bg-indigo-600/30 border border-indigo-500/30 text-indigo-300 text-xs font-medium p-1.5 sm:px-3 sm:py-2 rounded-xl transition flex items-center gap-1">
           <i id="sync-all-icon" class="fa-solid fa-arrows-rotate"></i>
           <span class="hidden md:inline">همگام‌سازی پنل‌ها</span>
@@ -277,6 +289,13 @@ export function getAdminDashboardHtml() {
           <i class="fa-solid fa-user-plus"></i>
           <span class="hidden sm:inline">کاربر جدید</span>
           <span class="sm:hidden">کاربر +</span>
+        </button>
+        <button onclick="downloadBackup()" title="دانلود فایل بکاپ کامل سیستم" class="bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-emerald-300 text-xs font-medium p-1.5 sm:px-3 sm:py-2 rounded-xl transition flex items-center gap-1">
+          <i class="fa-solid fa-download"></i>
+          <span class="hidden md:inline">دانلود بکاپ</span>
+        </button>
+        <button onclick="triggerRestoreBackup()" title="بازیابی از فایل بکاپ" class="bg-slate-800 hover:bg-slate-700 text-teal-300 text-xs p-1.5 sm:p-2 rounded-xl transition">
+          <i class="fa-solid fa-upload"></i>
         </button>
         <button onclick="openMigrationModal()" title="انتقال دامنه یا پنل" class="bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs p-1.5 sm:p-2 rounded-xl transition">
           <i class="fa-solid fa-shuffle"></i>
@@ -408,7 +427,19 @@ export function getAdminDashboardHtml() {
               در این بخش می‌توانید سرورهای ۳X-UI، پاسارگارد، مرزبان یا هیدیفای خود را ثبت و مدیریت کنید. ورکر کلودفلر به صورت خودکار (هر ۱۵ دقیقه یا با کلیک دستی) کاربران، کلاینت‌ها و لینک‌های ساب‌اسکریپشن را استخراج و همگام‌سازی می‌کند.
             </p>
           </div>
-          <div class="flex items-center gap-3">
+          <div class="flex items-center gap-2 flex-wrap">
+            <button onclick="openTelemetryModal()" class="bg-amber-600/20 hover:bg-amber-600/30 border border-amber-500/30 text-amber-300 text-xs font-bold px-3.5 py-2.5 rounded-xl transition flex items-center gap-2 whitespace-nowrap">
+              <i class="fa-solid fa-bug"></i>
+              <span>گزارش خطای کلاینت‌ها</span>
+            </button>
+            <button onclick="downloadBackup()" class="bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-emerald-300 text-xs font-bold px-3.5 py-2.5 rounded-xl transition flex items-center gap-2 whitespace-nowrap">
+              <i class="fa-solid fa-download"></i>
+              <span>دانلود بکاپ تنظیمات و پنل‌ها</span>
+            </button>
+            <button onclick="triggerRestoreBackup()" class="bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 text-xs font-bold px-3.5 py-2.5 rounded-xl transition flex items-center gap-2 whitespace-nowrap">
+              <i class="fa-solid fa-upload"></i>
+              <span>بازیابی بکاپ</span>
+            </button>
             <button onclick="openAddPanelModal()" class="bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold px-4 py-2.5 rounded-xl shadow-lg shadow-indigo-900/30 transition flex items-center gap-2 whitespace-nowrap">
               <i class="fa-solid fa-plus"></i>
               <span>افزودن پنل جدید</span>
@@ -438,7 +469,7 @@ export function getAdminDashboardHtml() {
       <div class="modal-header">
         <div class="min-w-0 pr-1">
           <h3 id="panel-modal-title" class="font-bold text-base sm:text-lg text-white truncate">افزودن پنل پروکسی جدید</h3>
-          <p class="text-[11px] sm:text-xs text-slate-400 mt-0.5 truncate">اتصال مستقیم به API پنل‌های PasarGuard, 3X-UI, Marzban, Hiddify</p>
+          <p class="text-[11px] sm:text-xs text-slate-400 mt-0.5 truncate">اتصال مستقیم به API پنل‌های PasarGuard, 3X-UI, GoGuard, SolidLayer, Marzban, Hiddify</p>
         </div>
         <button onclick="closeModal('panel-modal')" type="button" class="text-slate-400 hover:text-white p-2 rounded-lg hover:bg-slate-800 transition shrink-0"><i class="fa-solid fa-xmark text-lg"></i></button>
       </div>
@@ -457,6 +488,7 @@ export function getAdminDashboardHtml() {
               <option value="pasarguard">پاسارگارد (PasarGuard)</option>
               <option value="3xui">3X-UI / X-UI (Sanaei)</option>
               <option value="goguard">گوگارد (GoGuard / Guard)</option>
+              <option value="solidlayer">سولیدلیر (SolidLayer)</option>
               <option value="marzban">مرزبان (Marzban)</option>
               <option value="hiddify">هیدیفای (Hiddify)</option>
               <option value="container">کانتینر لینک‌های Xray (مخزن گیت‌هاب / ساب مستقیم / خام)</option>
@@ -468,22 +500,71 @@ export function getAdminDashboardHtml() {
           </div>
         </div>
 
+        <div id="panel-auth-type-container">
+          <label class="block text-xs text-slate-300 mb-1.5 font-medium">شیوه احراز هویت در پنل</label>
+          <div class="grid grid-cols-2 gap-2 bg-slate-900/90 p-1.5 rounded-xl border border-slate-700">
+            <button type="button" id="panel-auth-tab-key" onclick="setPanelAuthType('apiKey')" class="py-2 px-3 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 bg-indigo-600 text-white shadow">
+              <i class="fa-solid fa-key"></i>
+              <span>کلید API / سشن</span>
+            </button>
+            <button type="button" id="panel-auth-tab-userpass" onclick="setPanelAuthType('userPass')" class="py-2 px-3 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 text-slate-400 hover:text-white">
+              <i class="fa-solid fa-user-lock"></i>
+              <span>نام کاربری و رمز عبور</span>
+            </button>
+          </div>
+          <input type="hidden" id="panel-form-auth-type" value="apiKey">
+        </div>
+
         <div>
-          <label class="block text-xs text-slate-300 mb-1">آدرس پنل یا لینک کانتینر (Base URL)</label>
-          <input type="text" id="panel-form-url" dir="ltr" placeholder="https://irtun.darklink.ir:8000 یا https://raw.githubusercontent.com/..." class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 focus:border-indigo-500 outline-none text-left font-mono text-xs">
+          <label class="block text-xs text-slate-300 mb-1 font-medium">آدرس پنل یا لینک کانتینر (Base URL)</label>
+          <input type="text" id="panel-form-url" dir="ltr" placeholder="https://pl.applemarket13.ir یا https://irtun.darklink.ir:8000" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 focus:border-indigo-500 outline-none text-left font-mono text-xs text-slate-100">
           <p id="panel-url-hint" class="text-[11px] text-slate-500 mt-1">آدرس ورود به پنل یا لینک خام کانتینر نودهای Xray</p>
         </div>
 
         <div id="panel-form-api-key-container">
-          <label class="block text-xs text-slate-300 mb-1">کلید دسترسی API / سشن کوکی / توکن</label>
-          <input type="password" id="panel-form-api-key" dir="ltr" placeholder="API Key یا Session Cookie..." class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 focus:border-indigo-500 outline-none text-left font-mono text-xs">
+          <label class="block text-xs text-slate-300 mb-1 font-medium">کلید دسترسی API / سشن کوکی / توکن</label>
+          <input type="password" id="panel-form-api-key" dir="ltr" placeholder="API Key یا Session Cookie..." class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 focus:border-indigo-500 outline-none text-left font-mono text-xs text-slate-100">
           <p id="panel-key-hint" class="text-[11px] text-slate-500 mt-1">برای پاسارگاد: X-API-KEY | برای ۳X-UI: کوکی session یا توکن API</p>
         </div>
 
+        <div id="panel-form-userpass-container" class="hidden space-y-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label class="block text-xs text-slate-300 mb-1 font-medium">نام کاربری ادمین/نماینده (Username)</label>
+              <input type="text" id="panel-form-username" dir="ltr" placeholder="مثال: P9502331E507 یا admin" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 focus:border-indigo-500 outline-none text-left font-mono text-xs text-slate-100">
+            </div>
+            <div>
+              <label class="block text-xs text-slate-300 mb-1 font-medium">رمز عبور ادمین/نماینده (Password)</label>
+              <input type="password" id="panel-form-password" dir="ltr" placeholder="رمز عبور ورود به پنل..." class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 focus:border-indigo-500 outline-none text-left font-mono text-xs text-slate-100">
+            </div>
+          </div>
+          <p class="text-[11px] text-emerald-400/90 flex items-center gap-1">
+            <i class="fa-solid fa-circle-check"></i>
+            <span>پشتیبانی خودکار از لاگین OAuth2 توکن Bearer برای پاسارگارد، مرزبان و پنل‌های ری‌سلر</span>
+          </p>
+        </div>
+
         <div id="panel-form-sub-base-container">
-          <label class="block text-xs text-slate-300 mb-1">قالب لینک ساب‌اسکریپشن (اختیاری برای ساخت لینک)</label>
-          <input type="text" id="panel-form-sub-base" dir="ltr" placeholder="https://sub.your-domain.com:2016/sub_path/{subId}" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 focus:border-indigo-500 outline-none text-left font-mono text-xs">
-          <p class="text-[11px] text-slate-500 mt-1">از عبارت <code class="text-indigo-400 font-mono">{subId}</code> به عنوان جایگزین کد ساب استفاده کنید.</p>
+          <label class="block text-xs text-slate-300 mb-1 font-medium">دامنه یا لینک ساب‌اسکریپشن (Sub Base URL)</label>
+          <input type="text" id="panel-form-sub-base" dir="ltr" placeholder="https://cb13.farsistar.ir یا https://irsub.trafficfast.ir:9090" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 focus:border-indigo-500 outline-none text-left font-mono text-xs text-slate-100">
+          <p class="text-[11px] text-slate-500 mt-1">دامنه اختصاصی ساب لینک‌ها (برای ۳X-UI از <code class="text-indigo-400 font-mono">{subId}</code> استفاده کنید).</p>
+        </div>
+
+        <div id="panel-form-goguard-services-container" class="hidden space-y-2 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <span class="text-xs font-bold text-rose-200 flex items-center gap-1.5">
+              <i class="fa-solid fa-sliders text-rose-400"></i>
+              <span>سرویس‌های مجاز برای کاربران این پنل:</span>
+            </span>
+            <div class="flex items-center gap-2 text-[11px]">
+              <button type="button" onclick="loadGoGuardServicesIntoModal(true)" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-indigo-300 border border-slate-700 transition">بروزرسانی لیست</button>
+              <button type="button" onclick="clearGoGuardServiceSelection()" class="px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">پاک کردن</button>
+            </div>
+          </div>
+          <p class="text-[11px] text-slate-400">فقط سرویس‌هایی را تیک بزنید که می‌خواهید لینک آن‌ها به کاربران نمایش داده شود (مثلاً فقط <code class="text-rose-300 font-mono" dir="ltr">Tunnel KUA [4500]</code> و بدون تیکِ All).</p>
+          <div id="panel-form-goguard-services-list" class="space-y-1.5 max-h-40 overflow-y-auto p-2 bg-slate-900/90 border border-slate-700/80 rounded-xl custom-scrollbar">
+            <p class="text-xs text-slate-400 p-1">در حال بارگذاری سرویس‌ها...</p>
+          </div>
         </div>
 
         <div class="flex items-center gap-2 pt-1">
@@ -491,6 +572,31 @@ export function getAdminDashboardHtml() {
           <label for="panel-form-auto-sync" class="text-xs text-slate-300 font-medium cursor-pointer">
             همگام‌سازی خودکار فعال باشد (بررسی و دریافت کاربران به صورت اتوماتیک)
           </label>
+        </div>
+
+        <div class="space-y-2 pt-1">
+          <div class="text-xs font-bold text-slate-300">دسترسی پلن‌ها به این پنل:</div>
+          <div class="flex items-center gap-2.5 p-2.5 rounded-xl bg-sky-500/10 border border-sky-500/30">
+            <input type="checkbox" id="panel-form-normal-enabled" checked class="w-4 h-4 rounded text-sky-500 focus:ring-sky-500 bg-slate-900 border-sky-500/60 cursor-pointer">
+            <label for="panel-form-normal-enabled" class="text-xs text-sky-200 font-bold cursor-pointer flex items-center gap-1.5">
+              <i class="fa-solid fa-bolt text-sky-400"></i>
+              <span>نمایش این پنل برای اشتراک عادی (حجمی معمولی)</span>
+            </label>
+          </div>
+          <div class="flex items-center gap-2.5 p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30">
+            <input type="checkbox" id="panel-form-vip-enabled" class="w-4 h-4 rounded text-amber-500 focus:ring-amber-500 bg-slate-900 border-amber-500/60 cursor-pointer">
+            <label for="panel-form-vip-enabled" class="text-xs text-amber-200 font-bold cursor-pointer flex items-center gap-1.5">
+              <i class="fa-solid fa-crown text-amber-400"></i>
+              <span>نمایش این پنل برای اشتراک VIP (پنل اختصاصی باکیفیت VIP)</span>
+            </label>
+          </div>
+          <div class="flex items-center gap-2.5 p-2.5 rounded-xl bg-purple-500/10 border border-purple-500/30">
+            <input type="checkbox" id="panel-form-unlimited-enabled" class="w-4 h-4 rounded text-purple-500 focus:ring-purple-500 bg-slate-900 border-purple-500/60 cursor-pointer">
+            <label for="panel-form-unlimited-enabled" class="text-xs text-purple-200 font-bold cursor-pointer flex items-center gap-1.5">
+              <i class="fa-solid fa-infinity text-purple-400"></i>
+              <span>نمایش این پنل برای اشتراک نامحدود (دو کاربره)</span>
+            </label>
+          </div>
         </div>
       </div>
 
@@ -541,7 +647,8 @@ export function getAdminDashboardHtml() {
 
         <div>
           <label class="block text-xs text-slate-300 mb-1">نام یا مشخصات کاربر</label>
-          <input type="text" id="new-user-name" placeholder="مثال: علی رضایی" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 focus:border-emerald-500 outline-none text-slate-100">
+          <input type="text" id="new-user-name" oninput="updateNewUserPreview()" placeholder="مثال: علی رضایی یا freedom" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 focus:border-emerald-500 outline-none text-slate-100">
+          <p class="text-[11px] text-slate-400 mt-1">پیش‌نمایش نام یکتای پنل‌ها: <span id="new-user-name-preview" class="font-mono text-emerald-400">u_&lt;PIN&gt;</span></p>
         </div>
 
         <div>
@@ -566,6 +673,27 @@ export function getAdminDashboardHtml() {
             <textarea id="new-sub-url" rows="2" placeholder="در صورت نیاز به لینک‌های اختصاصی علاوه بر پنل‌ها، اینجا وارد کنید..." class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 focus:border-emerald-500 outline-none text-left font-mono text-xs"></textarea>
           </div>
         </details>
+
+        <!-- TRAFFIC LIMIT & PRESETS -->
+        <div>
+          <label class="block text-xs text-slate-300 mb-1 flex items-center justify-between">
+            <span class="flex items-center gap-1.5">
+              <i class="fa-solid fa-database text-cyan-400"></i>
+              <span>حجم ترافیک کل (گیگابایت - GB):</span>
+            </span>
+            <span class="text-[11px] text-slate-400 font-normal">۰ یا منفی = نامحدود</span>
+          </label>
+          <div class="flex items-center gap-2 flex-wrap">
+            <input type="number" id="new-user-traffic" value="50" min="0" placeholder="50" class="w-24 bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-center font-mono text-sm focus:border-emerald-500 outline-none text-cyan-400 font-bold">
+            <div class="flex items-center gap-1 flex-wrap">
+              <button type="button" onclick="setTrafficPreset('new-user-traffic', 20)" class="px-2 py-1 text-xs bg-slate-800 hover:bg-slate-700 rounded-lg text-slate-300 transition">۲۰ GB</button>
+              <button type="button" onclick="setTrafficPreset('new-user-traffic', 50)" class="px-2 py-1 text-xs bg-slate-800 hover:bg-slate-700 rounded-lg text-slate-300 transition">۵۰ GB</button>
+              <button type="button" onclick="setTrafficPreset('new-user-traffic', 100)" class="px-2 py-1 text-xs bg-slate-800 hover:bg-slate-700 rounded-lg text-slate-300 transition">۱۰۰ GB</button>
+              <button type="button" onclick="setTrafficPreset('new-user-traffic', 200)" class="px-2.5 py-1 text-xs bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-300 border border-indigo-500/30 rounded-lg transition font-medium">۲۰۰ GB</button>
+              <button type="button" onclick="setTrafficPreset('new-user-traffic', 0)" class="px-2.5 py-1 text-xs bg-purple-600/30 hover:bg-purple-600/50 text-purple-300 border border-purple-500/30 rounded-lg transition font-medium">∞ نامحدود</button>
+            </div>
+          </div>
+        </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
@@ -621,11 +749,23 @@ export function getAdminDashboardHtml() {
       </div>
 
       <input type="hidden" id="edit-pin-val">
+      <input type="hidden" id="edit-custom-panel-override" value="true">
 
       <div class="modal-body space-y-4 text-sm custom-scrollbar">
-        <div>
-          <label class="block text-xs text-slate-300 mb-1">نام یا مشخصات خریدار</label>
-          <input type="text" id="edit-user-name" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 focus:border-indigo-500 outline-none text-slate-100">
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs text-slate-300 mb-1">نام کاربری (ثابت)</label>
+            <input type="text" id="edit-user-name" readonly class="w-full bg-slate-950 border border-slate-700/80 rounded-xl px-3 py-2.5 text-slate-400 cursor-not-allowed outline-none font-mono">
+            <p class="text-[11px] text-slate-500 mt-1">نام کاربری پس از ایجاد برای هماهنگی پنل‌ها ثابت است</p>
+          </div>
+          <div>
+            <label class="block text-xs text-slate-300 mb-1">نوع اشتراک (پلن)</label>
+            <select id="edit-sub-tier" onchange="onEditTierChange()" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 focus:border-indigo-500 outline-none text-slate-200">
+              <option value="normal">عادی (حجمی معمولی)</option>
+              <option value="vip">VIP (پنل‌های اختصاصی)</option>
+              <option value="unlimited">نامحدود (دو کاربره)</option>
+            </select>
+          </div>
         </div>
 
         <div>
@@ -633,8 +773,9 @@ export function getAdminDashboardHtml() {
             <span class="flex items-center gap-1.5">
               <i class="fa-solid fa-server text-indigo-400"></i>
               <span>پنل‌ها و کانتینرهای متصل به این کاربر:</span>
+              <span id="edit-panel-mode-badge" class="text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">تنظیم دستی</span>
             </span>
-            <span class="text-[11px] text-slate-400 font-normal">ترافیک و روزها بر اساس بالاترین پنل اعمال می‌شود</span>
+            <button type="button" onclick="resetEditPanelsToTierDefault()" class="text-[11px] text-amber-400 hover:text-amber-300 underline font-normal">تطبیق با پیش‌فرض پلن</button>
           </label>
           <div id="edit-user-panels-container" class="space-y-1.5 max-h-36 overflow-y-auto p-2.5 bg-slate-900/90 border border-slate-700 rounded-xl custom-scrollbar">
             <!-- Dynamically populated panel checkboxes -->
@@ -650,6 +791,27 @@ export function getAdminDashboardHtml() {
             <textarea id="edit-sub-url" rows="2" placeholder="لینک‌های اختصاصی دستی..." class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 focus:border-indigo-500 outline-none text-left font-mono text-xs"></textarea>
           </div>
         </details>
+
+        <!-- TRAFFIC LIMIT & PRESETS (EDIT) -->
+        <div>
+          <label class="block text-xs text-slate-300 mb-1 flex items-center justify-between">
+            <span class="flex items-center gap-1.5">
+              <i class="fa-solid fa-database text-cyan-400"></i>
+              <span>حجم ترافیک کل (گیگابایت - GB):</span>
+            </span>
+            <span id="edit-traffic-status-badge" class="text-[11px] text-cyan-400 font-mono"></span>
+          </label>
+          <div class="flex items-center gap-2 flex-wrap">
+            <input type="number" id="edit-user-traffic" min="0" placeholder="50" class="w-24 bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-center font-mono text-sm focus:border-indigo-500 outline-none text-cyan-400 font-bold">
+            <div class="flex items-center gap-1 flex-wrap">
+              <button type="button" onclick="setTrafficPreset('edit-user-traffic', 20)" class="px-2 py-1 text-xs bg-slate-800 hover:bg-slate-700 rounded-lg text-slate-300 transition">۲۰ GB</button>
+              <button type="button" onclick="setTrafficPreset('edit-user-traffic', 50)" class="px-2 py-1 text-xs bg-slate-800 hover:bg-slate-700 rounded-lg text-slate-300 transition">۵۰ GB</button>
+              <button type="button" onclick="setTrafficPreset('edit-user-traffic', 100)" class="px-2 py-1 text-xs bg-slate-800 hover:bg-slate-700 rounded-lg text-slate-300 transition">۱۰۰ GB</button>
+              <button type="button" onclick="setTrafficPreset('edit-user-traffic', 200)" class="px-2.5 py-1 text-xs bg-indigo-600/30 hover:bg-indigo-600/50 text-indigo-300 border border-indigo-500/30 rounded-lg transition font-medium">۲۰۰ GB</button>
+              <button type="button" onclick="setTrafficPreset('edit-user-traffic', 0)" class="px-2.5 py-1 text-xs bg-purple-600/30 hover:bg-purple-600/50 text-purple-300 border border-purple-500/30 rounded-lg transition font-medium">∞ نامحدود</button>
+            </div>
+          </div>
+        </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div>
@@ -951,7 +1113,8 @@ export function getAdminDashboardHtml() {
 
     async function loadUsers() {
       try {
-        const { ok, data } = await fetchJson('/api/v1/admin/users', {
+        const { ok, data } = await fetchJson(\`/api/v1/admin/users?_=\${Date.now()}\`, {
+          cache: 'no-store',
           headers: { 'X-Admin-Token': currentToken }
         });
         if (!ok) {
@@ -1047,19 +1210,34 @@ export function getAdminDashboardHtml() {
         let trafficHtml = '';
         if (u.traffic_remaining_bytes === -1 || (u.traffic_total_bytes === 0 && u.traffic_remaining_bytes !== undefined)) {
           trafficHtml = '<span class="inline-flex items-center gap-1 text-xs text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 rounded-full font-bold"><i class="fa-solid fa-infinity text-[10px]"></i> نامحدود</span>';
+        } else if (typeof u.traffic_remaining_bytes === 'number' && u.traffic_remaining_bytes <= 0 && u.traffic_total_bytes > 0) {
+          trafficHtml = '<span class="text-xs font-bold text-rose-400 bg-rose-500/10 border border-rose-500/30 px-2.5 py-1 rounded-full inline-flex items-center gap-1"><i class="fa-solid fa-triangle-exclamation text-[10px]"></i> اتمام حجم</span>';
         } else if (typeof u.traffic_remaining_bytes === 'number' && u.traffic_remaining_bytes > 0) {
-          const gb = (u.traffic_remaining_bytes / (1024 * 1024 * 1024)).toFixed(1);
+          const remGB = (u.traffic_remaining_bytes / (1024 * 1024 * 1024)).toFixed(1);
+          const totGB = u.traffic_total_bytes ? (u.traffic_total_bytes / (1024 * 1024 * 1024)).toFixed(0) : '';
           trafficHtml = '<span class="text-xs font-mono font-bold text-cyan-400 bg-cyan-950/40 border border-cyan-500/30 px-2.5 py-1 rounded-full inline-flex items-center gap-1">' +
-            gb + ' <span class="text-[10px] text-slate-400 font-sans font-normal">GB مانده</span>' +
+            remGB + (totGB ? (' <span class="text-[10px] text-slate-400 font-sans font-normal">/ ' + totGB + ' GB</span>') : ' <span class="text-[10px] text-slate-400 font-sans font-normal">GB مانده</span>') +
           '</span>';
         } else {
           trafficHtml = '<span class="text-xs text-slate-500 font-mono">-</span>';
         }
 
+        const isTierVip = u.subscription_tier === 'vip';
+        const isTierUnlimited = u.subscription_tier === 'unlimited';
+        const tierBadge = isTierVip
+          ? '<span class="inline-flex items-center gap-1 text-[10px] font-bold text-amber-300 bg-amber-500/15 border border-amber-500/40 px-2 py-0.5 rounded-full mr-1.5"><i class="fa-solid fa-crown text-[9px] text-amber-400"></i>VIP</span>'
+          : (isTierUnlimited
+            ? '<span class="inline-flex items-center gap-1 text-[10px] font-bold text-purple-300 bg-purple-500/15 border border-purple-500/40 px-2 py-0.5 rounded-full mr-1.5"><i class="fa-solid fa-infinity text-[9px] text-purple-400"></i>نامحدود</span>'
+            : '');
+
+        const tgBadge = u.telegram_id
+          ? '<span class="inline-flex items-center gap-1 text-[10px] font-mono text-sky-300 bg-sky-500/10 border border-sky-500/30 px-2 py-0.5 rounded-full mr-1.5" title="شناسه تلگرام"><i class="fa-brands fa-telegram text-[9px]"></i>' + u.telegram_id + '</span>'
+          : '';
+
         return '<tr class="hover:bg-slate-800/40 transition">' +
           '<td class="py-3.5 px-4 font-mono font-bold text-emerald-400 text-base">' + u.pin + '</td>' +
           '<td class="py-3.5 px-4 font-medium text-slate-200">' +
-            (u.name || 'بدون نام') +
+            '<span class="font-mono">' + (u.name || 'بدون نام') + '</span>' + tierBadge + tgBadge +
             (!isUserActive ? '<span class="text-rose-400 text-[10px] block font-normal">(غیرفعال)</span>' : '') +
           '</td>' +
           '<td class="py-3.5 px-4">' + panelsHtml + '</td>' +
@@ -1128,12 +1306,18 @@ export function getAdminDashboardHtml() {
       const q = document.getElementById('search-input').value.toLowerCase();
       const filtered = cachedUsers.filter(u => 
         (u.name && u.name.toLowerCase().includes(q)) || 
-        (u.pin && u.pin.includes(q))
+        (u.pin && u.pin.includes(q)) ||
+        (u.telegram_id && String(u.telegram_id).toLowerCase().includes(q))
       );
       renderTable(filtered);
     }
 
     function setMaxDevicesPreset(inputId, val) {
+      const input = document.getElementById(inputId);
+      if (input) input.value = val;
+    }
+
+    function setTrafficPreset(inputId, val) {
       const input = document.getElementById(inputId);
       if (input) input.value = val;
     }
@@ -1157,6 +1341,22 @@ export function getAdminDashboardHtml() {
       await unlockUserLockout(pin);
     }
 
+    function updateNewUserPreview() {
+      const previewEl = document.getElementById('new-user-name-preview');
+      if (!previewEl) return;
+      const rawName = (document.getElementById('new-user-name')?.value || '').trim().toLowerCase();
+      const customPin = (document.getElementById('new-custom-pin')?.value || '').replace(/\\D/g, '');
+      const pinPlaceholder = customPin.length >= 8 ? customPin : '<PIN>';
+      const pinLen = customPin.length >= 8 ? customPin.length : 10;
+      const slug = rawName.replace(/[^a-z0-9]/g, '');
+      const maxSlug = Math.max(1, 20 - 1 - pinLen);
+      let prefix = 'u';
+      if (slug && !/^\\d/.test(slug) && !slug.startsWith('telegram') && !slug.startsWith('user')) {
+        prefix = slug.slice(0, maxSlug) || 'u';
+      }
+      previewEl.innerText = prefix + '_' + pinPlaceholder;
+    }
+
     function openCreateModal() {
       populatePanelsDropdown();
       renderPanelCheckboxes('new-user-panels-container', []);
@@ -1164,30 +1364,120 @@ export function getAdminDashboardHtml() {
       document.getElementById('new-sub-url').value = '';
       document.getElementById('new-custom-pin').value = '';
       document.getElementById('new-max-devices').value = '1';
+      const trInput = document.getElementById('new-user-traffic');
+      if (trInput) trInput.value = '50';
+      updateNewUserPreview();
       document.getElementById('create-modal').classList.remove('hidden');
     }
     function openMigrationModal() { document.getElementById('migration-modal').classList.remove('hidden'); }
     function closeModal(id) { document.getElementById(id).classList.add('hidden'); }
 
-    function openEditModal(pin) {
-      const user = cachedUsers.find(u => u.pin === pin);
-      if (!user) return;
+    function getTierDefaultPanelIds(tier) {
+      const t = (tier || 'normal').toLowerCase();
+      const panels = Array.isArray(cachedPanels) ? cachedPanels : [];
+      if (t === 'vip') {
+        const vipIds = panels.filter(p => p.id && p.vipEnabled === true).map(p => p.id);
+        return vipIds.length > 0 ? vipIds : panels.filter(p => p.id && p.autoSync !== false).map(p => p.id);
+      }
+      if (t === 'unlimited') {
+        const unlIds = panels.filter(p => p.id && p.unlimitedEnabled === true).map(p => p.id);
+        if (unlIds.length > 0) return unlIds;
+      }
+      const normIds = panels.filter(p => p.id && p.normalEnabled !== false && p.autoSync !== false).map(p => p.id);
+      return normIds.length > 0 ? normIds : panels.filter(p => p.id && p.autoSync !== false).map(p => p.id);
+    }
 
+    function updateEditPanelModeBadge(isCustomOverride) {
+      const input = document.getElementById('edit-custom-panel-override');
+      const badge = document.getElementById('edit-panel-mode-badge');
+      if (input) input.value = isCustomOverride ? 'true' : 'false';
+      if (badge) {
+        if (isCustomOverride) {
+          badge.innerText = 'تنظیم دستی قفل‌شده';
+          badge.className = 'text-[10px] px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30';
+        } else {
+          badge.innerText = 'پیش‌فرض پلن';
+          badge.className = 'text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30';
+        }
+      }
+    }
+
+    function bindEditPanelCheckboxListeners() {
+      const container = document.getElementById('edit-user-panels-container');
+      if (!container) return;
+      container.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+        cb.addEventListener('change', () => updateEditPanelModeBadge(true));
+      });
+    }
+
+    function resetEditPanelsToTierDefault() {
+      const tierEl = document.getElementById('edit-sub-tier');
+      const tier = tierEl ? tierEl.value : 'normal';
+      const defaultIds = getTierDefaultPanelIds(tier);
+      renderPanelCheckboxes('edit-user-panels-container', defaultIds);
+      bindEditPanelCheckboxListeners();
+      updateEditPanelModeBadge(false);
+    }
+
+    function onEditTierChange() {
+      resetEditPanelsToTierDefault();
+    }
+
+    function populateEditModalFields(user) {
       document.getElementById('edit-pin-val').value = user.pin;
       document.getElementById('edit-pin-display').innerText = user.pin;
       document.getElementById('edit-user-name').value = user.name || '';
-      
+
+      const tierSelect = document.getElementById('edit-sub-tier');
+      if (tierSelect) {
+        const tierVal = (user.subscription_tier || 'normal').toLowerCase();
+        tierSelect.value = (tierVal === 'vip' || tierVal === 'unlimited') ? tierVal : 'normal';
+      }
+
       const userPanelIds = Array.isArray(user.panel_ids)
         ? user.panel_ids
         : (user.panel_id ? [user.panel_id] : []);
       renderPanelCheckboxes('edit-user-panels-container', userPanelIds);
+      bindEditPanelCheckboxListeners();
+      updateEditPanelModeBadge(user.custom_panel_override === true);
 
-      const allUrls = (Array.isArray(user.upstream_sub_urls) && user.upstream_sub_urls.length > 0)
+      let allUrls = (Array.isArray(user.upstream_sub_urls) && user.upstream_sub_urls.length > 0)
         ? user.upstream_sub_urls.join('\\n')
         : (user.upstream_sub_url || '');
+
       document.getElementById('edit-sub-url').value = allUrls;
-      document.getElementById('edit-user-days').value = '';
+      const nowTs = Math.floor(Date.now() / 1000);
+      if (user.expires_at && user.expires_at > nowTs) {
+        document.getElementById('edit-user-days').value = Math.max(1, Math.ceil((user.expires_at - nowTs) / 86400));
+      } else if (user.expires_at && user.expires_at <= nowTs) {
+        document.getElementById('edit-user-days').value = '0';
+      } else {
+        document.getElementById('edit-user-days').value = '';
+      }
       document.getElementById('edit-active-status').value = user.active !== false ? 'true' : 'false';
+
+      // Traffic quota and remaining badge
+      const editTrafficInput = document.getElementById('edit-user-traffic');
+      const editTrafficBadge = document.getElementById('edit-traffic-status-badge');
+      if (editTrafficInput) {
+        if (user.traffic_total_bytes > 0) {
+          editTrafficInput.value = (user.traffic_total_bytes / (1024 * 1024 * 1024)).toFixed(1);
+        } else if (user.traffic_total_bytes === 0) {
+          editTrafficInput.value = '0';
+        } else {
+          editTrafficInput.value = '';
+        }
+      }
+      if (editTrafficBadge) {
+        if (user.traffic_remaining_bytes === -1 || (user.traffic_total_bytes === 0 && user.traffic_remaining_bytes !== undefined)) {
+          editTrafficBadge.innerText = 'ترافیک نامحدود';
+        } else if (typeof user.traffic_remaining_bytes === 'number' && user.traffic_remaining_bytes >= 0) {
+          const rem = (user.traffic_remaining_bytes / (1024 * 1024 * 1024)).toFixed(1);
+          editTrafficBadge.innerText = \`مانده: \${rem} GB\`;
+        } else {
+          editTrafficBadge.innerText = '';
+        }
+      }
 
       const maxDev = (user.max_devices !== undefined && user.max_devices !== null) ? user.max_devices : 1;
       document.getElementById('edit-max-devices').value = maxDev;
@@ -1197,17 +1487,42 @@ export function getAdminDashboardHtml() {
       if (badge) {
         badge.innerText = maxDev <= 0 ? (boundDevices.length + ' گوشی فعال') : (boundDevices.length + ' از ' + maxDev + ' گوشی ثبت شده');
       }
+    }
 
+    async function openEditModal(pin) {
+      let user = cachedUsers.find(u => u.pin === pin);
+      if (!user) return;
+
+      populateEditModalFields(user);
       document.getElementById('edit-modal').classList.remove('hidden');
+
+      try {
+        const { ok, data } = await fetchJson(\`/api/v1/admin/user?pin=\${encodeURIComponent(pin)}&_=\${Date.now()}\`, {
+          cache: 'no-store',
+          headers: { 'X-Admin-Token': currentToken }
+        });
+        if (ok && data && data.user) {
+          const freshUser = data.user;
+          const idx = cachedUsers.findIndex(u => u.pin === pin);
+          if (idx >= 0) cachedUsers[idx] = { ...cachedUsers[idx], ...freshUser };
+          if (document.getElementById('edit-pin-val').value === pin) {
+            populateEditModalFields(freshUser);
+          }
+        }
+      } catch (_) {}
     }
 
     async function submitEditUser() {
       const pin = document.getElementById('edit-pin-val').value;
       const name = document.getElementById('edit-user-name').value.trim();
+      const tierEl = document.getElementById('edit-sub-tier');
+      const subscription_tier = tierEl ? tierEl.value : 'normal';
       const subUrl = document.getElementById('edit-sub-url').value.trim();
       const days = document.getElementById('edit-user-days').value.trim();
       const active = document.getElementById('edit-active-status').value === 'true';
       const maxDevices = parseInt(document.getElementById('edit-max-devices').value, 10);
+      const trafficGb = parseFloat(document.getElementById('edit-user-traffic').value);
+      const customPanelOverride = document.getElementById('edit-custom-panel-override')?.value !== 'false';
 
       const panelCheckboxes = document.querySelectorAll('#edit-user-panels-container input[type="checkbox"]:checked');
       const panel_ids = Array.from(panelCheckboxes).map(cb => cb.value);
@@ -1221,25 +1536,36 @@ export function getAdminDashboardHtml() {
       try {
         const { ok, data } = await fetchJson('/api/v1/admin/update', {
           method: 'POST',
+          cache: 'no-store',
           headers: { 'Content-Type': 'application/json', 'X-Admin-Token': currentToken },
           body: JSON.stringify({
             pin,
             name,
+            subscription_tier,
             panel_ids,
+            custom_panel_override: customPanelOverride,
+            reset_panel_override: !customPanelOverride,
             upstream_sub_url: subUrl || undefined,
             days: days || undefined,
+            traffic_gb: isNaN(trafficGb) ? undefined : trafficGb,
             max_devices: isNaN(maxDevices) ? 1 : maxDevices,
             active
           })
         });
         if (ok) {
+          if (data && data.user) {
+            const idx = cachedUsers.findIndex(u => u.pin === pin);
+            if (idx >= 0) cachedUsers[idx] = { ...cachedUsers[idx], ...data.user };
+            renderTable(cachedUsers);
+            updateStats(cachedUsers);
+          }
+          await loadUsers();
           closeModal('edit-modal');
           Swal.fire({
             icon: 'success',
             title: 'تغییرات ذخیره شد!',
             text: 'مشخصات کاربر، پنل‌های متصل و تعداد مجاز گوشی‌ها با موفقیت بروزرسانی شد.'
           });
-          loadUsers();
         } else {
           Swal.fire({ icon: 'error', title: 'خطا', text: data.error || 'خطا در ویرایش کاربر' });
         }
@@ -1254,6 +1580,7 @@ export function getAdminDashboardHtml() {
       const days = document.getElementById('new-user-days').value.trim();
       const pin = document.getElementById('new-custom-pin').value.trim();
       const maxDevices = parseInt(document.getElementById('new-max-devices').value, 10);
+      const trafficGb = parseFloat(document.getElementById('new-user-traffic').value);
 
       const panelCheckboxes = document.querySelectorAll('#new-user-panels-container input[type="checkbox"]:checked');
       const panel_ids = Array.from(panelCheckboxes).map(cb => cb.value);
@@ -1282,6 +1609,7 @@ export function getAdminDashboardHtml() {
             panel_ids,
             upstream_sub_url: subUrl || undefined,
             days: parseInt(days) || 30,
+            traffic_gb: isNaN(trafficGb) ? 50 : trafficGb,
             max_devices: isNaN(maxDevices) ? 1 : maxDevices,
             pin: pin || undefined
           })
@@ -1447,6 +1775,97 @@ export function getAdminDashboardHtml() {
       }
     }
 
+    async function openAppUpdateModal() {
+      let curVer = '1.3.14';
+      let curCode = 20;
+      let curForce = false;
+      let curNotes = 'به‌روزرسانی بهینه‌سازی سرعت دانلود، تفکیک هوشمند معماری گوشی (v7/v8)، تفکیک آپدیت اجباری و اختیاری و پایداری اتصال';
+
+      try {
+        const { ok, data } = await fetchJson('/api/v1/admin/config/update', {
+          headers: { 'X-Admin-Token': currentToken }
+        });
+        if (ok && data && data.config) {
+          curVer = data.config.versionName || curVer;
+          curCode = data.config.versionCode || curCode;
+          curForce = !!data.config.forceUpdate;
+          curNotes = data.config.releaseNotes || curNotes;
+        }
+      } catch (err) {}
+
+      const { value: formValues } = await Swal.fire({
+        title: 'تنظیمات نسخه و انتشار آپدیت',
+        html:
+          '<div class="flex flex-col gap-3 text-right text-xs text-slate-300">' +
+            '<div class="grid grid-cols-2 gap-2">' +
+              '<div>' +
+                '<label class="block mb-1 font-bold text-slate-300">شماره نسخه (Version Name):</label>' +
+                '<input id="swal-up-ver" class="swal2-input !m-0 !w-full !text-center text-sm font-mono" value="' + curVer + '">' +
+              '</div>' +
+              '<div>' +
+                '<label class="block mb-1 font-bold text-slate-300">کد بیلد (Version Code):</label>' +
+                '<input id="swal-up-code" type="number" class="swal2-input !m-0 !w-full !text-center text-sm font-mono" value="' + curCode + '">' +
+              '</div>' +
+            '</div>' +
+            '<div class="mt-2">' +
+              '<label class="block mb-1 font-bold text-slate-300">نحوه برخورد با کاربران (نوع آپدیت):</label>' +
+              '<select id="swal-up-force" class="swal2-input !m-0 !w-full text-xs font-bold">' +
+                '<option value="false"' + (!curForce ? ' selected' : '') + '>🟢 اختیاری (کاربر می‌تواند بعداً نصب کند یا رد کند)</option>' +
+                '<option value="true"' + (curForce ? ' selected' : '') + '>🔴 اجباری (برنامه تا زمان نصب نسخه جدید مسدود می‌شود)</option>' +
+              '</select>' +
+            '</div>' +
+            '<div class="mt-2">' +
+              '<label class="block mb-1 font-bold text-slate-300">یادداشت تغییرات (Release Notes):</label>' +
+              '<textarea id="swal-up-notes" class="swal2-textarea !m-0 !w-full !h-20 text-xs text-right" placeholder="توضیحات تغییرات برای نمایش به کاربر...">' + curNotes + '</textarea>' +
+            '</div>' +
+            '<div class="p-2.5 bg-slate-800/80 border border-slate-700 rounded-lg text-slate-300 text-[11px] leading-relaxed">' +
+              '<p class="text-cyan-400 font-bold mb-1">⚡ بهینه‌سازی معماری هوشمند (ABI Splits):</p>' +
+              '<p>• فایل arm64-v8a (گوشی‌های جدید ۶۴ بیتی): حجم ۲۰.۹ مگابایت</p>' +
+              '<p>• فایل armeabi-v7a (گوشی‌های قدیمی ۳۲ بیتی): حجم ۲۱.۴ مگابایت</p>' +
+              '<p>• فایل یونیورسال (پشتیبان همگانی): حجم ۶۰.۶ مگابایت</p>' +
+            '</div>' +
+          '</div>',
+        focusConfirm: false,
+        showCancelButton: true,
+        confirmButtonText: '💾 ذخیره و اعمال آنی',
+        cancelButtonText: 'انصراف',
+        preConfirm: () => {
+          const verName = document.getElementById('swal-up-ver').value.trim();
+          const verCode = parseInt(document.getElementById('swal-up-code').value.trim(), 10);
+          const forceUpdate = document.getElementById('swal-up-force').value === 'true';
+          const releaseNotes = document.getElementById('swal-up-notes').value.trim();
+
+          if (!verName || isNaN(verCode)) {
+            Swal.showValidationMessage('شماره نسخه و کد نسخه معتبر الزامی است');
+            return false;
+          }
+          return { versionName: verName, versionCode: verCode, forceUpdate, releaseNotes };
+        }
+      });
+
+      if (!formValues) return;
+
+      try {
+        const { ok, data } = await fetchJson('/api/v1/admin/config/update', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Admin-Token': currentToken },
+          body: JSON.stringify(formValues)
+        });
+        if (ok) {
+          const forceText = formValues.forceUpdate ? 'اجباری (مسدودسازی نسخه قدیمی)' : 'اختیاری (پیشنهادی)';
+          Swal.fire({
+            icon: 'success',
+            title: 'تنظیمات آپدیت ذخیره شد',
+            html: '<p class="text-sm">نسخه جدید <b>' + formValues.versionName + '</b> به صورت <b>' + forceText + '</b> در سرور فعال گردید.</p>'
+          });
+        } else {
+          Swal.fire({ icon: 'error', title: 'خطا', text: data.error || 'خطا در ذخیره تنظیمات آپدیت' });
+        }
+      } catch (e) {
+        Swal.fire({ icon: 'error', title: 'خطا', text: e.message });
+      }
+    }
+
     async function openUnlockLockoutModal() {
       const { value: formValues } = await Swal.fire({
         title: 'رفع مسدودی و قفل ۳۰ دقیقه',
@@ -1597,6 +2016,7 @@ export function getAdminDashboardHtml() {
           '3xui': 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30',
           goguard: 'bg-rose-500/20 text-rose-300 border-rose-500/30',
           guard: 'bg-rose-500/20 text-rose-300 border-rose-500/30',
+          solidlayer: 'bg-teal-500/20 text-teal-300 border-teal-500/30',
           marzban: 'bg-amber-500/20 text-amber-300 border-amber-500/30',
           hiddify: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30',
           container: 'bg-fuchsia-500/20 text-fuchsia-300 border-fuchsia-500/30'
@@ -1620,6 +2040,26 @@ export function getAdminDashboardHtml() {
                     '<i class="fa-solid fa-arrow-down-1-9 text-[10px]"></i>' +
                     '<span>اولویت:</span> <span class="font-mono">' + (p.priority || 1) + '</span>' +
                   '</span>' +
+                  (p.normalEnabled !== false
+                    ? '<span class="text-[11px] font-bold px-2 py-0.5 rounded-full border bg-sky-400/15 text-sky-200 border-sky-400/40 flex items-center gap-1" title="این پنل برای کاربران عادی نمایش داده می‌شود"><i class="fa-solid fa-bolt text-[10px] text-sky-400"></i><span>عادی</span></span>'
+                    : '') +
+                  (p.vipEnabled
+                    ? '<span class="text-[11px] font-bold px-2 py-0.5 rounded-full border bg-amber-400/20 text-amber-200 border-amber-400/50 flex items-center gap-1" title="این پنل برای کاربران VIP نمایش داده می‌شود"><i class="fa-solid fa-crown text-[10px] text-amber-400"></i><span>VIP</span></span>'
+                    : '') +
+                  (p.unlimitedEnabled
+                    ? '<span class="text-[11px] font-bold px-2 py-0.5 rounded-full border bg-purple-400/20 text-purple-200 border-purple-400/50 flex items-center gap-1" title="این پنل برای کاربران نامحدود نمایش داده می‌شود"><i class="fa-solid fa-infinity text-[10px] text-purple-400"></i><span>نامحدود</span></span>'
+                    : '') +
+                  ((p.type === 'goguard' || p.type === 'guard' || p.type === 'solidlayer')
+                    ? (() => {
+                        const defSvc = p.type === 'solidlayer' ? [4] : [1];
+                        const sIds = Array.isArray(p.goguardServices) && p.goguardServices.length > 0 ? p.goguardServices : defSvc;
+                        const labels = p.goguardServiceLabels || {};
+                        const labelStr = sIds.map(sid => labels[String(sid)] || (p.type === 'solidlayer' && Number(sid) === 4 ? 'Full' : (Number(sid) === 1 ? 'All' : ('#' + sid)))).join(', ');
+                        const pillCls = p.type === 'solidlayer' ? 'bg-teal-500/15 text-teal-200 border-teal-500/40' : 'bg-rose-500/15 text-rose-200 border-rose-500/40';
+                        const iconCls = p.type === 'solidlayer' ? 'text-teal-400' : 'text-rose-400';
+                        return '<span class="text-[11px] font-bold px-2 py-0.5 rounded-full border ' + pillCls + ' flex items-center gap-1" title="سرویس‌های مجاز پنل"><i class="fa-solid fa-sliders text-[10px] ' + iconCls + '"></i><span dir="ltr">' + labelStr + '</span></span>';
+                      })()
+                    : '') +
                 '</div>' +
               '</div>' +
               '<div class="flex items-center gap-1.5">' +
@@ -1637,12 +2077,23 @@ export function getAdminDashboardHtml() {
 
             '<div class="bg-slate-900/80 rounded-xl p-3 border border-slate-800 text-xs font-mono space-y-1.5 overflow-hidden">' +
               '<div class="flex items-center justify-between text-slate-400 min-w-0 gap-2">' +
-                '<span class="text-slate-500 text-[10px] shrink-0">' + (isContainer ? 'لینک کانتینر:' : 'آدرس API:') + '</span>' +
+                '<span class="text-slate-500 text-[10px] shrink-0">' + (isContainer ? 'لینک کانتینر:' : 'آدرس پنل:') + '</span>' +
                 '<span class="text-slate-300 truncate min-w-0 text-left font-mono" dir="ltr">' + p.url + '</span>' +
               '</div>' +
+              (p.authType === 'userPass' || (!p.apiKey && p.username) ? (
+                '<div class="flex items-center justify-between text-slate-400 min-w-0 gap-2">' +
+                  '<span class="text-slate-500 text-[10px] shrink-0">ورود با اکانت:</span>' +
+                  '<span class="text-emerald-400 font-bold truncate min-w-0 text-left font-mono" dir="ltr"><i class="fa-solid fa-user-lock ml-1 text-slate-500"></i>' + (p.username || '') + '</span>' +
+                '</div>'
+              ) : (p.apiKey ? (
+                '<div class="flex items-center justify-between text-slate-400 min-w-0 gap-2">' +
+                  '<span class="text-slate-500 text-[10px] shrink-0">احراز هویت:</span>' +
+                  '<span class="text-indigo-300 truncate min-w-0 text-left font-mono text-[10px]" dir="ltr">کلید API (' + (p.apiKey.length > 8 ? p.apiKey.substring(0, 8) + '...' : 'ثبت‌شده') + ')</span>' +
+                '</div>'
+              ) : '')) +
               (p.subBaseUrl ? (
                 '<div class="flex items-center justify-between text-slate-400 min-w-0 gap-2">' +
-                  '<span class="text-slate-500 text-[10px] shrink-0">قالب ساب:</span>' +
+                  '<span class="text-slate-500 text-[10px] shrink-0">دامنه ساب:</span>' +
                   '<span class="text-slate-300 truncate min-w-0 text-left font-mono" dir="ltr">' + p.subBaseUrl + '</span>' +
                 '</div>'
               ) : '') +
@@ -1667,12 +2118,29 @@ export function getAdminDashboardHtml() {
             ) : '') +
           '</div>' +
 
-          '<div class="pt-3 border-t border-slate-800/80 flex items-center justify-between">' +
-            '<span class="text-[11px] text-slate-400 flex items-center gap-1">' +
-              '<i class="fa-solid fa-rotate text-emerald-400"></i>' +
-              '<span>سینک خودکار (هر ۱۵ دقیقه):</span> ' +
-              '<b class="' + (p.autoSync !== false ? 'text-emerald-400' : 'text-slate-500') + '">' + (p.autoSync !== false ? 'فعال' : 'غیرفعال') + '</b>' +
-            '</span>' +
+          '<div class="pt-3 border-t border-slate-800/80 flex items-center justify-between gap-2 flex-wrap">' +
+            '<div class="flex items-center gap-2 flex-wrap">' +
+              '<span class="text-[11px] text-slate-400 flex items-center gap-1">' +
+                '<i class="fa-solid fa-rotate text-emerald-400"></i>' +
+                '<span>سینک:</span> ' +
+                '<b class="' + (p.autoSync !== false ? 'text-emerald-400' : 'text-slate-500') + '">' + (p.autoSync !== false ? 'فعال' : 'خاموش') + '</b>' +
+              '</span>' +
+              '<label class="inline-flex items-center gap-1.5 text-[11px] cursor-pointer px-2 py-1 rounded-lg border ' + (p.normalEnabled !== false ? 'bg-sky-500/15 border-sky-500/40 text-sky-200 font-bold' : 'bg-slate-800/70 border-slate-700 text-slate-400') + '">' +
+                '<input type="checkbox" data-id="' + p.id + '" ' + (p.normalEnabled !== false ? 'checked' : '') + ' onchange="togglePanelTier(this.dataset.id, \\'normalEnabled\\', this.checked)" class="w-3.5 h-3.5 rounded text-sky-500 bg-slate-900 border-slate-600 cursor-pointer">' +
+                '<i class="fa-solid fa-bolt text-[10px] ' + (p.normalEnabled !== false ? 'text-sky-400' : 'text-slate-500') + '"></i>' +
+                '<span>عادی</span>' +
+              '</label>' +
+              '<label class="inline-flex items-center gap-1.5 text-[11px] cursor-pointer px-2 py-1 rounded-lg border ' + (p.vipEnabled ? 'bg-amber-500/15 border-amber-500/40 text-amber-200 font-bold' : 'bg-slate-800/70 border-slate-700 text-slate-400') + '">' +
+                '<input type="checkbox" data-id="' + p.id + '" ' + (p.vipEnabled ? 'checked' : '') + ' onchange="togglePanelTier(this.dataset.id, \\'vipEnabled\\', this.checked)" class="w-3.5 h-3.5 rounded text-amber-500 bg-slate-900 border-slate-600 cursor-pointer">' +
+                '<i class="fa-solid fa-crown text-[10px] ' + (p.vipEnabled ? 'text-amber-400' : 'text-slate-500') + '"></i>' +
+                '<span>VIP</span>' +
+              '</label>' +
+              '<label class="inline-flex items-center gap-1.5 text-[11px] cursor-pointer px-2 py-1 rounded-lg border ' + (p.unlimitedEnabled ? 'bg-purple-500/15 border-purple-500/40 text-purple-200 font-bold' : 'bg-slate-800/70 border-slate-700 text-slate-400') + '">' +
+                '<input type="checkbox" data-id="' + p.id + '" ' + (p.unlimitedEnabled ? 'checked' : '') + ' onchange="togglePanelTier(this.dataset.id, \\'unlimitedEnabled\\', this.checked)" class="w-3.5 h-3.5 rounded text-purple-500 bg-slate-900 border-slate-600 cursor-pointer">' +
+                '<i class="fa-solid fa-infinity text-[10px] ' + (p.unlimitedEnabled ? 'text-purple-400' : 'text-slate-500') + '"></i>' +
+                '<span>نامحدود</span>' +
+              '</label>' +
+            '</div>' +
             '<button data-id="' + p.id + '" onclick="syncSinglePanel(this.dataset.id)" class="bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold px-3.5 py-1.5 rounded-xl shadow-md transition flex items-center gap-1.5">' +
               '<i class="fa-solid fa-arrows-rotate"></i>' +
               '<span>همگام‌سازی فوری</span>' +
@@ -1682,57 +2150,174 @@ export function getAdminDashboardHtml() {
       }).join('');
     }
 
+    let pendingGoGuardSelectedServices = [1];
+
+    function clearGoGuardServiceSelection() {
+      const container = document.getElementById('panel-form-goguard-services-list');
+      if (!container) return;
+      container.querySelectorAll('input[type="checkbox"]').forEach(cb => { cb.checked = false; });
+      pendingGoGuardSelectedServices = [];
+    }
+
+    function renderGoGuardServiceCheckboxes(services, selectedIds) {
+      const container = document.getElementById('panel-form-goguard-services-list');
+      if (!container) return;
+      if (!Array.isArray(services) || services.length === 0) {
+        container.innerHTML = '<p class="text-xs text-slate-400 p-2">هیچ سرویسی از پنل GoGuard دریافت نشد. لطفاً آدرس و کلید API را بررسی کرده و "بروزرسانی لیست" را بزنید.</p>';
+        return;
+      }
+      const pType = (document.getElementById('panel-form-type').value || 'goguard').toLowerCase();
+      const selSet = new Set((Array.isArray(selectedIds) && selectedIds.length > 0 ? selectedIds : (pType === 'solidlayer' ? [4] : [1])).map(x => Number(x)));
+      container.innerHTML = services.map(svc => {
+        const sid = Number(svc.id);
+        const sname = String(svc.name || ('Service #' + sid));
+        const checked = selSet.has(sid) ? 'checked' : (services.length === 1 && pType === 'solidlayer' && (!selectedIds || selectedIds.length === 0) ? 'checked' : '');
+        return '<label class="flex items-center justify-between p-2 rounded-lg bg-slate-950/60 hover:bg-slate-800/70 border border-slate-800 hover:border-rose-500/40 cursor-pointer transition select-none">' +
+          '<div class="flex items-center gap-2.5">' +
+            '<input type="checkbox" value="' + sid + '" data-name="' + sname.replace(/"/g, '&quot;') + '" ' + checked + ' class="w-4 h-4 rounded text-rose-500 focus:ring-rose-500 bg-slate-900 border-slate-600 cursor-pointer">' +
+            '<span class="text-xs text-slate-200 font-medium font-mono" dir="ltr">' + sname + '</span>' +
+          '</div>' +
+          '<span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">#' + sid + '</span>' +
+        '</label>';
+      }).join('');
+    }
+
+    async function loadGoGuardServicesIntoModal(forceRefresh = false) {
+      const container = document.getElementById('panel-form-goguard-services-list');
+      if (!container) return;
+      const panelId = document.getElementById('panel-form-id').value.trim();
+      const type = (document.getElementById('panel-form-type').value || 'goguard').trim();
+      const authType = (document.getElementById('panel-form-auth-type').value || 'apiKey').trim();
+      const url = document.getElementById('panel-form-url').value.trim();
+      const apiKey = document.getElementById('panel-form-api-key').value.trim();
+      const username = document.getElementById('panel-form-username').value.trim();
+      const password = document.getElementById('panel-form-password').value.trim();
+
+      if (forceRefresh) {
+        const checkedNow = Array.from(container.querySelectorAll('input[type="checkbox"]:checked')).map(cb => Number(cb.value));
+        if (checkedNow.length > 0) pendingGoGuardSelectedServices = checkedNow;
+      }
+
+      container.innerHTML = '<p class="text-xs text-indigo-300 p-2"><i class="fa-solid fa-spinner fa-spin ml-1"></i> در حال دریافت لیست سرویس‌ها...</p>';
+      try {
+        const { ok, data } = await fetchJson(\`/api/v1/admin/panels/goguard_services?_=\${Date.now()}\`, {
+          method: 'POST',
+          cache: 'no-store',
+          headers: { 'Content-Type': 'application/json', 'X-Admin-Token': currentToken },
+          body: JSON.stringify({ panel_id: panelId || undefined, type, authType, url: url || undefined, apiKey: apiKey || undefined, username: username || undefined, password: password || undefined })
+        });
+        if (ok && data && Array.isArray(data.services)) {
+          renderGoGuardServiceCheckboxes(data.services, pendingGoGuardSelectedServices);
+        } else {
+          container.innerHTML = '<p class="text-xs text-rose-400 p-2">' + ((data && (data.message || data.error)) || 'خطا در دریافت سرویس‌ها از پنل') + '</p>';
+        }
+      } catch (e) {
+        container.innerHTML = '<p class="text-xs text-rose-400 p-2">خطا در ارتباط: ' + e.message + '</p>';
+      }
+    }
+
     function onPanelTypeChange() {
       const type = document.getElementById('panel-form-type').value;
       const hintUrl = document.getElementById('panel-url-hint');
       const hintKey = document.getElementById('panel-key-hint');
       const subBase = document.getElementById('panel-form-sub-base');
       const apiKeyCont = document.getElementById('panel-form-api-key-container');
+      const userPassCont = document.getElementById('panel-form-userpass-container');
       const subBaseCont = document.getElementById('panel-form-sub-base-container');
+      const authTypeTabCont = document.getElementById('panel-auth-type-container');
+      const goguardSvcCont = document.getElementById('panel-form-goguard-services-container');
+
+      if (goguardSvcCont) {
+        if (type === 'goguard' || type === 'guard' || type === 'solidlayer') {
+          if (type === 'solidlayer' && (!document.getElementById('panel-form-id').value.trim()) && (!pendingGoGuardSelectedServices || (pendingGoGuardSelectedServices.length === 1 && pendingGoGuardSelectedServices[0] === 1))) {
+            pendingGoGuardSelectedServices = [4];
+          }
+          goguardSvcCont.classList.remove('hidden');
+          loadGoGuardServicesIntoModal(false);
+        } else {
+          goguardSvcCont.classList.add('hidden');
+        }
+      }
 
       if (type === 'container') {
-        hintUrl.innerText = 'آدرس کامل لینک Raw در گیت‌هاب یا فایل متنی حاوی کانفیگ‌های VLESS, VMess, Trojan, SS';
+        if (hintUrl) hintUrl.innerText = 'آدرس کامل لینک Raw در گیت‌هاب یا فایل متنی حاوی کانفیگ‌های VLESS, VMess, Trojan, SS';
         document.getElementById('panel-form-url').placeholder = 'https://raw.githubusercontent.com/... یا https://example.com/sub';
-        if (apiKeyCont) apiKeyCont.style.display = 'none';
-        if (subBaseCont) subBaseCont.style.display = 'none';
+        if (apiKeyCont) apiKeyCont.classList.add('hidden');
+        if (userPassCont) userPassCont.classList.add('hidden');
+        if (subBaseCont) subBaseCont.classList.add('hidden');
+        if (authTypeTabCont) authTypeTabCont.classList.add('hidden');
       } else {
-        if (apiKeyCont) apiKeyCont.style.display = 'block';
-        if (subBaseCont) subBaseCont.style.display = 'block';
+        if (subBaseCont) subBaseCont.classList.remove('hidden');
+        if (authTypeTabCont) authTypeTabCont.classList.remove('hidden');
+        const currentAuth = document.getElementById('panel-form-auth-type').value || 'apiKey';
+        setPanelAuthType(currentAuth);
+
         if (type === 'pasarguard') {
-          hintUrl.innerText = 'مثال: https://irtun.darklink.ir:8000';
-          hintKey.innerText = 'مقدار API Key پاسارگارد (مثال: pg_key_f85f5abb-...)';
-          subBase.placeholder = 'https://irsub.trafficfast.ir:9090';
+          if (hintUrl) hintUrl.innerText = 'مثال: https://pl.applemarket13.ir یا https://irtun.darklink.ir:8000';
+          if (hintKey) hintKey.innerText = 'مقدار API Key پاسارگارد (مثال: pg_key_f85f5abb-...)';
+          if (subBase) subBase.placeholder = 'https://cb13.farsistar.ir یا https://irsub.trafficfast.ir:9090';
         } else if (type === '3xui') {
-          hintUrl.innerText = 'مثال: https://13.140.94.235:14393/eX6Vvc2csV2GKtzmPF';
-          hintKey.innerText = 'کوکی سشن (session=...) یا توکن API';
-          subBase.placeholder = 'https://13.140.94.235:2096/xx11fs28c0ea3gr5/{subId}';
+          if (hintUrl) hintUrl.innerText = 'مثال: https://13.140.94.235:14393/eX6Vvc2csV2GKtzmPF';
+          if (hintKey) hintKey.innerText = 'کوکی سشن (session=...) یا توکن API';
+          if (subBase) subBase.placeholder = 'https://13.140.94.235:2096/xx11fs28c0ea3gr5/{subId}';
         } else if (type === 'goguard' || type === 'guard') {
-          hintUrl.innerText = 'مثال: https://core.erfjab.com';
-          hintKey.innerText = 'مقدار API Key (X-API-Key)';
-          subBase.placeholder = '';
+          if (hintUrl) hintUrl.innerText = 'مثال: https://core.erfjab.com';
+          if (hintKey) hintKey.innerText = 'مقدار API Key (X-API-Key)';
+          if (subBase) subBase.placeholder = '';
+        } else if (type === 'solidlayer') {
+          if (hintUrl) hintUrl.innerText = 'مثال: https://app.solidlayerco.com';
+          if (hintKey) hintKey.innerText = 'مقدار API Key (X-API-Key) یا احراز هویت با نام کاربری و رمز';
+          if (subBase) subBase.placeholder = 'https://link.gridpointgo.com';
         } else if (type === 'marzban') {
-          hintUrl.innerText = 'مثال: https://my-marzban.example.com:8000';
-          hintKey.innerText = 'Bearer Access Token ادمین مرزبان';
-          subBase.placeholder = 'https://sub.example.com/sub/';
+          if (hintUrl) hintUrl.innerText = 'مثال: https://my-marzban.example.com:8000';
+          if (hintKey) hintKey.innerText = 'Bearer Access Token ادمین مرزبان';
+          if (subBase) subBase.placeholder = 'https://sub.example.com/sub/';
         } else if (type === 'hiddify') {
-          hintUrl.innerText = 'مثال: https://my-hiddify.example.com/secret_path/';
-          hintKey.innerText = 'Admin API Secret هیدیفای';
-          subBase.placeholder = '';
+          if (hintUrl) hintUrl.innerText = 'مثال: https://my-hiddify.example.com/secret_path/';
+          if (hintKey) hintKey.innerText = 'Admin API Secret هیدیفای';
+          if (subBase) subBase.placeholder = '';
         }
       }
     }
 
+    function setPanelAuthType(type) {
+      document.getElementById('panel-form-auth-type').value = type;
+      const tabKey = document.getElementById('panel-auth-tab-key');
+      const tabUserPass = document.getElementById('panel-auth-tab-userpass');
+      const apiKeyCont = document.getElementById('panel-form-api-key-container');
+      const userPassCont = document.getElementById('panel-form-userpass-container');
+
+      if (type === 'userPass') {
+        if (tabUserPass) tabUserPass.className = 'py-2 px-3 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 bg-indigo-600 text-white shadow';
+        if (tabKey) tabKey.className = 'py-2 px-3 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 text-slate-400 hover:text-white';
+        if (apiKeyCont) apiKeyCont.classList.add('hidden');
+        if (userPassCont) userPassCont.classList.remove('hidden');
+      } else {
+        if (tabKey) tabKey.className = 'py-2 px-3 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 bg-indigo-600 text-white shadow';
+        if (tabUserPass) tabUserPass.className = 'py-2 px-3 rounded-lg text-xs font-bold transition flex items-center justify-center gap-1.5 text-slate-400 hover:text-white';
+        if (apiKeyCont) apiKeyCont.classList.remove('hidden');
+        if (userPassCont) userPassCont.classList.add('hidden');
+      }
+    }
+
     function openAddPanelModal() {
+      pendingGoGuardSelectedServices = [1];
       document.getElementById('panel-form-id').value = '';
       document.getElementById('panel-modal-title').innerText = 'افزودن پنل پروکسی جدید';
       document.getElementById('panel-form-name').value = '';
       document.getElementById('panel-form-type').value = 'pasarguard';
       document.getElementById('panel-form-url').value = '';
       document.getElementById('panel-form-api-key').value = '';
+      document.getElementById('panel-form-username').value = '';
+      document.getElementById('panel-form-password').value = '';
       document.getElementById('panel-form-sub-base').value = '';
       document.getElementById('panel-form-priority').value = (cachedPanels.length + 1);
       document.getElementById('panel-form-auto-sync').checked = true;
+      document.getElementById('panel-form-normal-enabled').checked = true;
+      document.getElementById('panel-form-vip-enabled').checked = false;
+      document.getElementById('panel-form-unlimited-enabled').checked = false;
       onPanelTypeChange();
+      setPanelAuthType('apiKey');
       document.getElementById('panel-modal').classList.remove('hidden');
     }
 
@@ -1740,32 +2325,55 @@ export function getAdminDashboardHtml() {
       const panel = cachedPanels.find(p => p.id === panelId);
       if (!panel) return;
 
+      pendingGoGuardSelectedServices = (Array.isArray(panel.goguardServices) && panel.goguardServices.length > 0)
+        ? panel.goguardServices.map(Number)
+        : [1];
       document.getElementById('panel-form-id').value = panel.id;
       document.getElementById('panel-modal-title').innerText = 'ویرایش مشخصات پنل: ' + panel.name;
       document.getElementById('panel-form-name').value = panel.name || '';
       document.getElementById('panel-form-type').value = panel.type || 'pasarguard';
       document.getElementById('panel-form-url').value = panel.url || '';
       document.getElementById('panel-form-api-key').value = panel.apiKey || '';
+      document.getElementById('panel-form-username').value = panel.username || '';
+      document.getElementById('panel-form-password').value = panel.password || '';
       document.getElementById('panel-form-sub-base').value = panel.subBaseUrl || '';
       document.getElementById('panel-form-priority').value = panel.priority || 1;
       document.getElementById('panel-form-auto-sync').checked = panel.autoSync !== false;
+      document.getElementById('panel-form-normal-enabled').checked = panel.normalEnabled !== false;
+      document.getElementById('panel-form-vip-enabled').checked = Boolean(panel.vipEnabled);
+      document.getElementById('panel-form-unlimited-enabled').checked = Boolean(panel.unlimitedEnabled);
+
       onPanelTypeChange();
+      if (panel.authType === 'userPass' || (!panel.apiKey && panel.username)) {
+        setPanelAuthType('userPass');
+      } else {
+        setPanelAuthType('apiKey');
+      }
+
       document.getElementById('panel-modal').classList.remove('hidden');
     }
 
     async function testPanelFormConnection() {
       const type = document.getElementById('panel-form-type').value;
+      const authType = document.getElementById('panel-form-auth-type').value;
       const url = document.getElementById('panel-form-url').value.trim();
       const apiKey = document.getElementById('panel-form-api-key').value.trim();
+      const username = document.getElementById('panel-form-username').value.trim();
+      const password = document.getElementById('panel-form-password').value.trim();
 
       if (!url) {
         Swal.fire({ icon: 'warning', title: 'خطا', text: 'لطفاً آدرس پنل را وارد نمایید.' });
         return;
       }
 
+      if (authType === 'userPass' && (!username || !password)) {
+        Swal.fire({ icon: 'warning', title: 'خطا', text: 'لطفاً نام کاربری و رمز عبور را وارد نمایید.' });
+        return;
+      }
+
       Swal.fire({
         title: 'در حال بررسی اتصال...',
-        text: 'ارتباط مستقیم با API پنل در حال سنجش است',
+        text: 'ارتباط مستقیم و احراز هویت با پنل در حال سنجش است',
         allowOutsideClick: false,
         didOpen: () => Swal.showLoading()
       });
@@ -1774,7 +2382,7 @@ export function getAdminDashboardHtml() {
         const { ok, data } = await fetchJson('/api/v1/admin/panels/test', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-Admin-Token': currentToken },
-          body: JSON.stringify({ type, url, apiKey })
+          body: JSON.stringify({ type, authType, url, apiKey, username, password })
         });
         if (ok && data.ok) {
           Swal.fire({
@@ -1786,7 +2394,7 @@ export function getAdminDashboardHtml() {
           Swal.fire({
             icon: 'error',
             title: 'خطا در برقراری ارتباط',
-            text: data.error || 'پاسخی از پنل دریافت نشد.'
+            text: data.error || data.message || 'پاسخی از پنل دریافت نشد.'
           });
         }
       } catch (e) {
@@ -1832,14 +2440,40 @@ export function getAdminDashboardHtml() {
       const id = document.getElementById('panel-form-id').value;
       const name = document.getElementById('panel-form-name').value.trim();
       const type = document.getElementById('panel-form-type').value;
+      const authType = document.getElementById('panel-form-auth-type').value;
       const url = document.getElementById('panel-form-url').value.trim();
       const apiKey = document.getElementById('panel-form-api-key').value.trim();
+      const username = document.getElementById('panel-form-username').value.trim();
+      const password = document.getElementById('panel-form-password').value.trim();
       const subBaseUrl = document.getElementById('panel-form-sub-base').value.trim();
       const priority = parseInt(document.getElementById('panel-form-priority').value, 10) || 1;
       const autoSync = document.getElementById('panel-form-auto-sync').checked;
+      const normalEnabled = document.getElementById('panel-form-normal-enabled').checked;
+      const vipEnabled = document.getElementById('panel-form-vip-enabled').checked;
+      const unlimitedEnabled = document.getElementById('panel-form-unlimited-enabled').checked;
+
+      let goguardServices = undefined;
+      let goguardServiceLabels = undefined;
+      if (type === 'goguard' || type === 'guard' || type === 'solidlayer') {
+        const svcCbs = Array.from(document.querySelectorAll('#panel-form-goguard-services-list input[type="checkbox"]:checked'));
+        if (svcCbs.length === 0) {
+          Swal.fire({ icon: 'warning', title: 'هیچ سرویسی انتخاب نشده', text: 'لطفاً حداقل یک سرویس را انتخاب کنید.' });
+          return;
+        }
+        goguardServices = svcCbs.map(cb => Number(cb.value)).filter(n => !isNaN(n) && n > 0);
+        goguardServiceLabels = {};
+        document.querySelectorAll('#panel-form-goguard-services-list input[type="checkbox"]').forEach(cb => {
+          goguardServiceLabels[String(cb.value)] = cb.dataset.name || ('Service #' + cb.value);
+        });
+      }
 
       if (!name || !url) {
         Swal.fire({ icon: 'warning', title: 'خطا', text: 'نام و آدرس پنل الزامی هستند.' });
+        return;
+      }
+
+      if (authType === 'userPass' && (!username || !password)) {
+        Swal.fire({ icon: 'warning', title: 'خطا', text: 'لطفاً نام کاربری و رمز عبور را وارد نمایید.' });
         return;
       }
 
@@ -1847,7 +2481,7 @@ export function getAdminDashboardHtml() {
         const { ok, data } = await fetchJson('/api/v1/admin/panels/save', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json', 'X-Admin-Token': currentToken },
-          body: JSON.stringify({ id: id || undefined, name, type, url, apiKey, subBaseUrl, priority, autoSync })
+          body: JSON.stringify({ id: id || undefined, name, type, authType, url, apiKey, username, password, subBaseUrl, priority, autoSync, normalEnabled, vipEnabled, unlimitedEnabled, goguardServices, goguardServiceLabels })
         });
         if (ok) {
           closeModal('panel-modal');
@@ -1860,7 +2494,11 @@ export function getAdminDashboardHtml() {
             cancelButtonText: 'بعداً'
           }).then(result => {
             if (result.isConfirmed) {
-              syncSinglePanel(data.panel.id);
+              if (data && data.panel && data.panel.id) {
+                syncSinglePanel(data.panel.id);
+              } else {
+                syncAllPanels();
+              }
             }
           });
           loadPanels();
@@ -1869,6 +2507,50 @@ export function getAdminDashboardHtml() {
         }
       } catch (e) {
         Swal.fire({ icon: 'error', title: 'خطا', text: e.message });
+      }
+    }
+
+    async function togglePanelTier(panelId, field, enabled) {
+      const panel = cachedPanels.find(p => p.id === panelId);
+      if (!panel) return;
+      const tierLabels = {
+        normalEnabled: 'اشتراک عادی',
+        vipEnabled: 'اشتراک VIP',
+        unlimitedEnabled: 'اشتراک نامحدود'
+      };
+      const tierLabel = tierLabels[field] || field;
+      try {
+        const payload = {
+          normalEnabled: panel.normalEnabled !== false,
+          vipEnabled: Boolean(panel.vipEnabled),
+          unlimitedEnabled: Boolean(panel.unlimitedEnabled),
+          ...panel,
+          [field]: Boolean(enabled)
+        };
+        const { ok, data } = await fetchJson('/api/v1/admin/panels/save', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Admin-Token': currentToken },
+          body: JSON.stringify(payload)
+        });
+        if (ok) {
+          panel[field] = Boolean(enabled);
+          renderPanels(cachedPanels);
+          Swal.fire({
+            icon: 'success',
+            title: Boolean(enabled) ? ('پنل به ' + tierLabel + ' اضافه شد') : ('پنل از ' + tierLabel + ' حذف شد'),
+            text: Boolean(enabled)
+              ? ('از این پس کاربران ' + tierLabel + ' به لینک‌های این پنل دسترسی دارند.')
+              : ('این پنل دیگر برای کاربران ' + tierLabel + ' نمایش داده نمی‌شود.'),
+            timer: 1800,
+            showConfirmButton: false
+          });
+        } else {
+          Swal.fire({ icon: 'error', title: 'خطا', text: data.error || 'خطا در بروزرسانی دسترسی پنل' });
+          loadPanels();
+        }
+      } catch (e) {
+        Swal.fire({ icon: 'error', title: 'خطا', text: e.message });
+        loadPanels();
       }
     }
 
@@ -2047,6 +2729,34 @@ export function getAdminDashboardHtml() {
           const cb = document.querySelector('#new-user-panels-container input[value="' + chosenPanelId + '"]');
           if (cb) cb.checked = true;
         }
+
+        // Auto-fill traffic limit from remote user
+        const bytes = user.data_limit || user.limit_usage || 0;
+        const trafficInput = document.getElementById('new-user-traffic');
+        if (trafficInput) {
+          if (bytes > 0) {
+            trafficInput.value = (bytes / (1024 * 1024 * 1024)).toFixed(1);
+          } else if (bytes === 0 || bytes === -1) {
+            trafficInput.value = '0'; // unlimited
+          }
+        }
+
+        // Auto-fill remaining days from remote user
+        const exp = user.expire || user.limit_expire;
+        if (exp) {
+          let expSec = 0;
+          if (typeof exp === 'number') expSec = exp;
+          else if (typeof exp === 'string') {
+            const d = new Date(exp);
+            if (!isNaN(d.getTime())) expSec = Math.floor(d.getTime() / 1000);
+          }
+          if (expSec > 0) {
+            const nowSec = Math.floor(Date.now() / 1000);
+            const days = Math.max(1, Math.ceil((expSec - nowSec) / 86400));
+            const daysInput = document.getElementById('new-user-days');
+            if (daysInput) daysInput.value = days;
+          }
+        }
       }
     }
 
@@ -2157,7 +2867,184 @@ export function getAdminDashboardHtml() {
       }
     }
 
+    // =========================================================
+    // SYSTEM BACKUP DOWNLOAD & RESTORE ENGINE
+    // =========================================================
+
+    async function downloadBackup() {
+      Swal.fire({
+        title: 'در حال تهیه فایل پشتیبان...',
+        text: 'در حال استخراج کلیه کاربران، تنظیمات پنل‌ها و اطلاعات سیستم',
+        didOpen: () => Swal.showLoading(),
+        allowOutsideClick: false
+      });
+      try {
+        const res = await fetch('/api/v1/admin/backup/download', {
+          headers: { 'X-Admin-Token': currentToken }
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({}));
+          throw new Error(err.message || 'خطا در دریافت فایل پشتیبان از سرور');
+        }
+        const blob = await res.blob();
+        const url = window.URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.style.display = 'none';
+        a.href = url;
+        const now = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+        a.download = \`asanvpn-backup-\${now}.json\`;
+        document.body.appendChild(a);
+        a.click();
+        window.URL.revokeObjectURL(url);
+        a.remove();
+        Swal.fire({
+          icon: 'success',
+          title: 'دانلود فایل بکاپ موفق بود!',
+          text: 'فایل پشتیبان کامل سیستم (شامل تمامی کاربران، تنظیمات پنل‌ها و نسخه اپ) در سیستم شما ذخیره شد.'
+        });
+      } catch (e) {
+        Swal.fire({ icon: 'error', title: 'خطا در دانلود بکاپ', text: e.message });
+      }
+    }
+
+    function triggerRestoreBackup() {
+      const input = document.getElementById('backup-file-input');
+      if (input) {
+        input.value = '';
+        input.click();
+      }
+    }
+
+    async function handleBackupFileSelect(event) {
+      const file = event.target.files[0];
+      if (!file) return;
+
+      try {
+        const text = await file.text();
+        const json = JSON.parse(text);
+        const dataDict = json.kv_data || json;
+        const keyCount = Object.keys(dataDict).length;
+
+        const confirm = await Swal.fire({
+          icon: 'warning',
+          title: 'آیا از بازیابی این بکاپ اطمینان دارید؟',
+          html: \`<div class="text-right text-xs space-y-2 leading-relaxed">
+                   <p>فایل انتخابی دارای <b class="text-emerald-400 font-mono text-sm">\${keyCount}</b> کلید/کاربر می‌باشد.</p>
+                   <p class="text-amber-300">با تأیید شما، اطلاعات سیستم شامل کاربران و تنظیمات پنل‌ها بروزرسانی و بازگردانی خواهند شد.</p>
+                 </div>\`,
+          showCancelButton: true,
+          confirmButtonColor: '#059669',
+          confirmButtonText: 'بله، بازیابی کن',
+          cancelButtonText: 'انصراف'
+        });
+        if (!confirm.isConfirmed) return;
+
+        Swal.fire({
+          title: 'در حال بازگردانی اطلاعات...',
+          text: 'لطفاً شکیبا باشید',
+          didOpen: () => Swal.showLoading(),
+          allowOutsideClick: false
+        });
+
+        const { ok, data } = await fetchJson('/api/v1/admin/backup/restore', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Admin-Token': currentToken },
+          body: JSON.stringify(json)
+        });
+
+        if (ok && data.success) {
+          Swal.fire({
+            icon: 'success',
+            title: 'بازیابی موفق!',
+            text: data.message || 'سیستم با موفقیت از روی فایل پشتیبان بازگردانی شد.'
+          });
+          loadUsers();
+          loadPanels();
+        } else {
+          Swal.fire({ icon: 'error', title: 'خطا در بازیابی', text: data.error || 'خطا در بازگردانی فایل بکاپ' });
+        }
+      } catch (e) {
+        Swal.fire({ icon: 'error', title: 'فایل نامعتبر', text: 'فایل انتخاب شده ساختار JSON معتبر ندارد: ' + e.message });
+      }
+    }
+
+    (async function loadApkVersionLabel() {
+      try {
+        const res = await fetch(\`/api/v1/version?_=\${Date.now()}\`, { cache: 'no-store' });
+        if (!res.ok) return;
+        const data = await res.json();
+        const ver = data && data.versionName;
+        if (!ver) return;
+        const loginLbl = document.getElementById('login-apk-download-label');
+        if (loginLbl) loginLbl.innerText = \`دانلود مستقیم اپلیکیشن اندروید (نسخه \${ver})\`;
+        const navBtn = document.getElementById('nav-apk-download-btn');
+        if (navBtn) navBtn.title = \`دانلود مستقیم فایل نصبی اندروید (نسخه \${ver})\`;
+        const navLbl = document.getElementById('nav-apk-download-label');
+        if (navLbl) navLbl.innerText = \`دانلود APK (\${ver})\`;
+      } catch (_) {}
+    })();
+
+    async function openTelemetryModal() {
+      const telEsc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+      Swal.fire({ title: 'در حال دریافت گزارش‌های تشخیصی...', didOpen: () => Swal.showLoading(), allowOutsideClick: false });
+      try {
+        const { ok, data } = await fetchJson('/api/v1/admin/telemetry/logs?limit=30', {
+          headers: { 'X-Admin-Token': currentToken }
+        });
+        if (!ok || !data || data.success === false) {
+          Swal.fire({ icon: 'error', title: 'خطا', text: (data && data.error) || 'خطا در دریافت لاگ‌های تشخیصی' });
+          return;
+        }
+        const ph = data.panel_health || {};
+        const healthRows = Object.entries(ph).map(([pid, st]) => {
+          const badge = st.degraded
+            ? '<span class="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 text-[11px]">ناپایدار / قطع</span>'
+            : '<span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[11px]">سالم</span>';
+          return \`<div class="p-2.5 rounded-lg bg-slate-800/80 border border-slate-700 flex items-center justify-between gap-2 text-xs">
+            <div><b class="text-white">\${telEsc(pid)}</b> \${st.sync_reason ? \`<span class="text-amber-300">(\${telEsc(st.sync_reason)})</span>\` : ''}</div>
+            <div class="flex items-center gap-2">\${badge}<span class="text-slate-400">موفق: \${st.ok_count_15m || 0} | خطا: \${st.fail_count_15m || 0}</span></div>
+          </div>\`;
+        }).join('') || '<div class="text-xs text-slate-500">هنوز داده‌ای در ۱۵ دقیقه اخیر ثبت نشده است.</div>';
+
+        const reports = (data.reports || []).slice(0, 15).map(r => {
+          const dt = r.received_at ? new Date(r.received_at * 1000).toLocaleString('fa-IR') : '';
+          const panelsTxt = (r.panel_summary || []).map(p => \`\${telEsc(p.panel_id)}: ok=\${p.ok_count}, fail=\${p.fail_count}\`).join(' | ');
+          const logsTxt = (r.recent_logs || []).slice(-6).map(l => telEsc(l)).join('\\n');
+          return \`<div class="p-3 rounded-xl bg-slate-900/90 border border-slate-800 text-right space-y-1.5 text-xs">
+            <div class="flex flex-wrap justify-between gap-2 text-slate-300">
+              <span><b class="text-indigo-300">\${telEsc(r.event_type)}</b> • v\${telEsc(r.app_version)} (\${telEsc(r.edition)}) • \${telEsc(r.network_type)} • \${telEsc(r.tier)}</span>
+              <span class="text-slate-500">\${telEsc(dt)} • #\${telEsc(r.cohort_id)}</span>
+            </div>
+            \${panelsTxt ? \`<div class="text-amber-300 font-mono text-[11px]">\${panelsTxt}</div>\` : ''}
+            \${logsTxt ? \`<pre class="p-2 rounded bg-slate-950 text-slate-300 text-[10px] overflow-x-auto whitespace-pre-wrap" dir="ltr">\${logsTxt}</pre>\` : ''}
+          </div>\`;
+        }).join('') || '<div class="text-xs text-slate-500">گزارشی ثبت نشده است.</div>';
+
+        const cfg = data.telemetry_config || {};
+        const resModal = await Swal.fire({
+          title: 'گزارش خطای ناشناس کلاینت‌ها',
+          width: '820px',
+          html: \`<div class="text-right space-y-3 max-h-[68vh] overflow-y-auto pr-1">
+            <div class="text-xs text-slate-400">نمونه‌برداری: <b>\${cfg.sample_percent ?? 25}%</b> • بدون ذخیره PIN، IP، UUID یا اطلاعات شخصی کاربر • کل گزارش‌ها: <b>\${data.total || 0}</b></div>
+            <div class="space-y-1.5">\${healthRows}</div>
+            <div class="space-y-2 pt-2 border-t border-slate-800">\${reports}</div>
+          </div>\`,
+          showCancelButton: true,
+          confirmButtonText: 'بستن',
+          cancelButtonText: 'پاکسازی گزارش‌ها',
+          cancelButtonColor: '#e11d48'
+        });
+        if (resModal.dismiss === Swal.DismissReason.cancel) {
+          await fetchJson('/api/v1/admin/telemetry/logs', { method: 'DELETE', headers: { 'X-Admin-Token': currentToken } });
+          Swal.fire({ icon: 'success', title: 'پاکسازی شد', timer: 1400, showConfirmButton: false });
+        }
+      } catch (e) {
+        Swal.fire({ icon: 'error', title: 'خطا', text: e.message });
+      }
+    }
+
   </script>
+  <input type="file" id="backup-file-input" accept=".json" style="display:none" onchange="handleBackupFileSelect(event)">
 </body>
 </html>
 `;

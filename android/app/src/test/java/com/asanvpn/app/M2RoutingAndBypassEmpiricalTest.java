@@ -100,9 +100,9 @@ public class M2RoutingAndBypassEmpiricalTest {
 
         JsonObject routing = root.getAsJsonObject("routing");
 
-        // 1. Check domainStrategy
+        // 1. Check domainStrategy (AsIs matching v2rayNG to eliminate DNS query stalls on MCI/Irancell)
         String domainStrategy = routing.has("domainStrategy") ? routing.get("domainStrategy").getAsString() : null;
-        assertEquals("DomainStrategyExactMatch", "IPIfNonMatch", domainStrategy, "routing.domainStrategy must strictly equal 'IPIfNonMatch'");
+        assertEquals("DomainStrategyExactMatch", "AsIs", domainStrategy, "routing.domainStrategy must strictly equal 'AsIs'");
 
         // 2. Check rules array
         assertTrue("HasRulesArray", routing.has("rules") && routing.get("rules").isJsonArray(), "Routing must contain 'rules' array");
@@ -155,11 +155,22 @@ public class M2RoutingAndBypassEmpiricalTest {
         List<String> expectedIps = Arrays.asList("geoip:private", "geoip:ir");
         assertEquals("Rule2ExactIpList", expectedIps, ips, "Rule 2 exact ip array sequence");
 
-        // Rule 3: General fallback to proxy
+        // Rule 3: IPv6 blackhole rule (prevents Cronet/QUIC/PrivateDNS egress over poisoned remote IPv6)
         JsonObject rule3 = rules.get(3).getAsJsonObject();
         assertEquals("Rule3Type", "field", rule3.get("type").getAsString(), "Rule 3 type");
-        assertEquals("Rule3OutboundTag", "proxy", rule3.get("outboundTag").getAsString(), "Rule 3 outboundTag");
-        assertEquals("Rule3Network", "tcp,udp", rule3.get("network").getAsString(), "Rule 3 network");
+        assertEquals("Rule3OutboundTag", "block-ipv6", rule3.get("outboundTag").getAsString(), "Rule 3 outboundTag");
+        assertEquals("Rule3Ipv6Cidr", "::/0", rule3.getAsJsonArray("ip").get(0).getAsString(), "Rule 3 ip");
+
+        // Rule 4: Drop Android Private DNS (DoT port 853) so split DNS handles lookup cleanly
+        JsonObject rule4Dot = rules.get(4).getAsJsonObject();
+        assertEquals("Rule4DotOutboundTag", "block-ipv6", rule4Dot.get("outboundTag").getAsString(), "Rule 4 Private DNS port 853 outboundTag");
+        assertEquals("Rule4DotPort", "853", rule4Dot.get("port").getAsString(), "Rule 4 Private DNS port");
+
+        // Final fallback rule: General fallback to proxy
+        JsonObject catchAllRule = rules.get(rules.size() - 1).getAsJsonObject();
+        assertEquals("Rule4Type", "field", catchAllRule.get("type").getAsString(), "Catch-all type");
+        assertEquals("Rule4OutboundTag", "proxy", catchAllRule.get("outboundTag").getAsString(), "Catch-all outboundTag");
+        assertEquals("Rule4Network", "tcp,udp", catchAllRule.get("network").getAsString(), "Catch-all network");
 
         // Verify direct outbound definition has domainStrategy UseIP
         JsonArray outbounds = root.getAsJsonArray("outbounds");
@@ -203,7 +214,7 @@ public class M2RoutingAndBypassEmpiricalTest {
             JsonArray rules = routing.getAsJsonArray("rules");
 
             String domainStrategy = routing.get("domainStrategy").getAsString();
-            assertEquals("Proto_" + node.getProtocol() + "_DomainStrategy", "IPIfNonMatch", domainStrategy,
+            assertEquals("Proto_" + node.getProtocol() + "_DomainStrategy", "AsIs", domainStrategy,
                     "domainStrategy invariant for protocol: " + node.getProtocol());
 
             JsonObject rule1 = rules.get(1).getAsJsonObject();
@@ -243,8 +254,8 @@ public class M2RoutingAndBypassEmpiricalTest {
             String configJson = V2RayConfigBuilder.INSTANCE.buildConfig(minimalNode);
             JsonObject root = JsonParser.parseString(configJson).getAsJsonObject();
             JsonObject routing = root.getAsJsonObject("routing");
-            assertEquals("MinimalNodeDomainStrategy", "IPIfNonMatch", routing.get("domainStrategy").getAsString(),
-                    "Minimal node generates valid IPIfNonMatch");
+            assertEquals("MinimalNodeDomainStrategy", "AsIs", routing.get("domainStrategy").getAsString(),
+                    "Minimal node generates valid AsIs");
             assertTrue("MinimalNodeRoutingRules", routing.getAsJsonArray("rules").size() >= 4,
                     "Minimal node generates complete routing rules");
         } catch (Exception e) {
@@ -262,8 +273,8 @@ public class M2RoutingAndBypassEmpiricalTest {
             String configJson = V2RayConfigBuilder.INSTANCE.buildConfig(extremeNode);
             JsonObject root = JsonParser.parseString(configJson).getAsJsonObject();
             JsonObject routing = root.getAsJsonObject("routing");
-            assertEquals("ExtremeNodeDomainStrategy", "IPIfNonMatch", routing.get("domainStrategy").getAsString(),
-                    "Extreme node preserves IPIfNonMatch");
+            assertEquals("ExtremeNodeDomainStrategy", "AsIs", routing.get("domainStrategy").getAsString(),
+                    "Extreme node preserves AsIs");
         } catch (Exception e) {
             assertTrue("ExtremeNodeException", false, "Extreme node threw unexpected exception: " + e.getMessage());
         }

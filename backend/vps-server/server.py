@@ -16,12 +16,20 @@ import base64
 import logging
 import threading
 import ssl
+import uuid
+import secrets
+import hmac
+import hashlib
+import subprocess
 from http.server import HTTPServer, BaseHTTPRequestHandler
 from socketserver import ThreadingMixIn
 import urllib.parse
 import urllib.request
 import urllib.error
 from concurrent.futures import ThreadPoolExecutor
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import panel_quota_sync as pqs
 
 # Configuration
 PORT = 80
@@ -31,10 +39,141 @@ DASHBOARD_HTML_PATH = "/etc/asanvpn/dashboard.html"
 ADMIN_PASSWORD = "Arman4237340"
 SUPPORT_PHONE = "+989120000000"
 SUPPORT_TELEGRAM = "AsanSupport"
-APP_VERSION = "1.3.12"
-APP_VERSION_CODE = 18
-GITHUB_APK_URL = "https://github.com/armanpier/AsanVPN/releases/download/v1.3.12/AsanVPN-v1.3.12-universal.apk"
+APP_VERSION = "1.4.9"
+APP_VERSION_CODE = 115
+GITHUB_APK_URL = "https://github.com/armanpier/AsanVPN/releases/download/v1.4.9/AsanVPN-v1.4.9-universal.apk"
 EDGE_SECRET = "asanvpn-edge-internal-secret-2026"
+CLIENT_HMAC_SECRET = "AsanVpn_HmacSec_2026_SecureKey_9f8b2c"
+
+DEFAULT_INITIAL_PANELS = [
+    {
+        "id": "panel_3xui_default",
+        "name": "سرور ۳X-UI اصلی",
+        "type": "3xui",
+        "authType": "apiKey",
+        "url": "https://85.202.207.115:14393/eX6Vvc2csV2GKtzmPF",
+        "apiKey": "Wg6BrJKRiJzcNr4NKnjlxjZSAxMUIYkh7lzvWUDUQn3gxmW9",
+        "subBaseUrl": "https://85.202.207.115:2016/xx11fs28c0ea3gr5/{subId}",
+        "autoSync": True,
+        "priority": 2,
+        "userCount": 8,
+        "createdAt": 1794227465
+    },
+    {
+        "id": "panel_pasarguard_applemarket",
+        "name": "اپل‌مارکت (AppleMarket)",
+        "type": "pasarguard",
+        "authType": "userPass",
+        "url": "https://pl.applemarket13.ir",
+        "username": "P9502331E507",
+        "password": "AB!8c9c8e207dxy9$",
+        "subBaseUrl": "https://cb13.farsistar.ir",
+        "autoSync": True,
+        "priority": 1,
+        "userCount": 18,
+        "createdAt": 1794900000
+    },
+    {
+        "id": "panel_pasarguard_default",
+        "name": "پاسارگاد (PasarGuard)",
+        "type": "pasarguard",
+        "authType": "apiKey",
+        "url": "https://irtun.darklink.ir:8000",
+        "apiKey": "pg_key_f85f5abb-13cc-4dc5-b3fc-8a77c2026e94",
+        "subBaseUrl": "https://irsub.trafficfast.ir:9090",
+        "autoSync": True,
+        "priority": 2,
+        "userCount": 11,
+        "createdAt": 1794227484
+    },
+    {
+        "id": "panel_goguard_default",
+        "name": "سرور گوگارد (GoGuard Core)",
+        "type": "goguard",
+        "authType": "apiKey",
+        "url": "https://core.erfjab.com",
+        "apiKey": "7c704f070ae553721bfa91b4bcfeb84e2eaa8109d09e56d00b471e9001ed5206",
+        "subBaseUrl": "https://versub.bertly.top",
+        "autoSync": True,
+        "priority": 3,
+        "userCount": 12,
+        "createdAt": 1792621000
+    },
+    {
+        "id": "panel_solidlayer_default",
+        "name": "سولیدلیر (SolidLayer Full)",
+        "type": "solidlayer",
+        "authType": "apiKey",
+        "url": "https://app.solidlayerco.com",
+        "apiKey": "e6230ad3b6bc9a471203256d4048ebfd1b8818def686b6978526d7cbb4828f70",
+        "username": "armando",
+        "password": "J#49q3y&z2fF4f",
+        "subBaseUrl": "https://link.gridpointgo.com",
+        "autoSync": True,
+        "priority": 2,
+        "normalEnabled": True,
+        "vipEnabled": True,
+        "unlimitedEnabled": False,
+        "goguardServices": [4],
+        "goguardServiceLabels": {"4": "Full"},
+        "userCount": 0,
+        "createdAt": 1797279000
+    }
+]
+
+def resolve_panel_for_sub_url(url: str, panels: list):
+    """
+    Identifies the source panel for a subscription URL and returns (panel_id, panel_name, priority).
+    Dynamically maps against live panels configuration so user dashboard priority changes are strictly honored.
+    """
+    if not url:
+        return "panel_unknown", "External", 99
+
+    url_lower = url.lower()
+
+    # Precompute live priority and name map
+    prio_map = {}
+    name_map = {}
+    for p in (panels or []):
+        pid = p.get("id")
+        if pid:
+            prio_map[pid] = int(p.get("priority", 1))
+            name_map[pid] = p.get("name")
+
+    for p in (panels or []):
+        p_sub = (p.get("subBaseUrl") or "").lower()
+        p_url = (p.get("url") or "").lower()
+        try:
+            p_sub_host = urllib.parse.urlparse(p_sub).netloc.lower() if p_sub else ""
+            p_url_host = urllib.parse.urlparse(p_url).netloc.lower() if p_url else ""
+            u_host = urllib.parse.urlparse(url_lower).netloc.lower()
+            if (p_sub_host and p_sub_host in u_host) or (p_url_host and p_url_host in u_host):
+                pid = p.get("id", "")
+                return pid, p.get("name", ""), prio_map.get(pid, int(p.get("priority", 1)))
+        except Exception:
+            pass
+        if (p_sub and p_sub in url_lower) or (p_url and p_url in url_lower):
+            pid = p.get("id", "")
+            return pid, p.get("name", ""), prio_map.get(pid, int(p.get("priority", 1)))
+
+    # Comprehensive fallback heuristics for all known domains
+    if any(k in url_lower for k in ["gridpointgo.com", "solidlayerco.com", "hyperlinklt.com", "hyperlinkbt.com", "solidlayer"]):
+        pid = "panel_solidlayer_default"
+        return pid, name_map.get(pid, "سولیدلیر (SolidLayer Full)"), prio_map.get(pid, 2)
+    elif any(k in url_lower for k in ["bertly.top", "erfjab.com", "goguard", "fadaei.top", "sudopen.org"]):
+        pid = "panel_goguard_default"
+        return pid, name_map.get(pid, "سرور گوگارد (GoGuard Core)"), prio_map.get(pid, 1)
+    elif any(k in url_lower for k in ["farsistar.ir", "applemarket", "applemarket13.ir"]):
+        pid = "panel_pasarguard_applemarket"
+        return pid, name_map.get(pid, "اپل‌مارکت (AppleMarket)"), prio_map.get(pid, 2)
+    elif any(k in url_lower for k in ["85.202.207.115", ":2016", "3x"]):
+        pid = "panel_3xui_default"
+        return pid, name_map.get(pid, "سرور ۳X-UI اصلی"), prio_map.get(pid, 2)
+    elif any(k in url_lower for k in ["trafficfast.ir", "darklink.ir", "pasarguard"]):
+        pid = "panel_pasarguard_default"
+        return pid, name_map.get(pid, "پاسارگاد (PasarGuard)"), prio_map.get(pid, 3)
+
+    return "custom_panel", "سرور پشتیبان", 99
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 
@@ -135,6 +274,257 @@ def is_valid_pin_format(pin: str) -> bool:
     pin = pin.strip()
     return pin.isdigit() and len(pin) in (8, 10)
 
+def verify_client_signature(pin: str, headers) -> tuple:
+    """
+    Verifies cryptographic client request signature (HMAC-SHA256) and timestamp.
+    Returns (is_valid: bool, error_message_fa: str).
+    """
+    sig = (headers.get("X-App-Signature") or headers.get("x-app-signature") or "").strip()
+    ts_str = (headers.get("X-App-Timestamp") or headers.get("x-app-timestamp") or "").strip()
+
+    if sig and ts_str:
+        try:
+            ts = int(ts_str)
+            now = int(time.time())
+            if abs(now - ts) > 900:  # 15 minutes window for clock drift tolerance
+                return False, "اعتبار زمانی درخواست منقضی شده است. لطفاً تاریخ و ساعت دستگاه خود را تنظیم نمایید."
+            payload = f"{pin}:{ts}"
+            expected = hmac.new(CLIENT_HMAC_SECRET.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+            if not hmac.compare_digest(sig.lower(), expected.lower()):
+                return False, "امضای امنیتی درخواست نامعتبر است."
+            return True, ""
+        except Exception:
+            return False, "خطا در ارزیابی امضای امنیتی درخواست."
+    return True, ""
+
+# ==========================================
+# PRIVACY-SAFE TELEMETRY & PANEL HEALTH MONITOR
+# ==========================================
+_TELEMETRY_LOCK = threading.Lock()
+_PANEL_HEALTH_STATE = {}  # panel_id -> {"sync_anomaly_until": int, "sync_reason": str, "samples": [(ts, cohort, ok, fail, stages_dict)]}
+_PANEL_OUTAGE_WINDOW_SEC = 900  # 15 minutes rolling consensus window
+_MAX_TELEMETRY_REPORTS = 200
+
+_TEL_URI_RE = re.compile(r'(?i)\b(?:vless|vmess|trojan|ss|shadowsocks|hysteria2?|hy2|tuic|wireguard|wg)://\S+')
+_TEL_URL_RE = re.compile(r'(?i)https?://([a-zA-Z0-9.-]+)(?::\d+)?(?:/[^\s"\'<>]*)?')
+_TEL_ALLOWED_HOSTS = {"cp.cloudflare.com", "www.gstatic.com", "www.google.com", "gemini.google.com", "www.youtube.com", "cloudflare.com", "speed.cloudflare.com"}
+_TEL_UUID_RE = re.compile(r'\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b')
+_TEL_IPV4_RE = re.compile(r'\b(?:\d{1,3}\.){3}\d{1,3}\b')
+_TEL_IPV6_RE = re.compile(r'(?<![0-9a-fA-F:])(?:[0-9a-fA-F]{0,4}:){2,7}[0-9a-fA-F]{0,4}(?![0-9a-fA-F:])')
+_TEL_SECRET_RE = re.compile(r'(?i)\b(secretkey|publickey|privatekey|password|apikey|api_key|token|auth|pbk|sid|subid|uuid)\s*[:=]\s*[^\s,;}"\']+')
+_TEL_QUERY_SECRET_RE = re.compile(r'(?i)([?&](?:token|key|secret|password|auth|pbk|sid|sub|uuid|id)=)[^&\s"\']+')
+_TEL_SUB_PATH_RE = re.compile(r'(?i)/sub/[^\s"\'/?#]+')
+_TEL_USER_REF_RE = re.compile(r'(?i)\b(?:pin|tg|telegram|user)[_:= ]*\d{5,12}\b')
+_TEL_LONG_DIGITS_RE = re.compile(r'\b\d{8,12}\b')
+
+
+def sanitize_telemetry_text(text: str) -> str:
+    s = str(text or "")
+    s = _TEL_URI_RE.sub("[URI]", s)
+    s = _TEL_URL_RE.sub(lambda m: f"https://{m.group(1).lower()}/[...]" if m.group(1).lower() in _TEL_ALLOWED_HOSTS else "[URL]", s)
+    s = _TEL_SUB_PATH_RE.sub("/sub/[REDACTED]", s)
+    s = _TEL_QUERY_SECRET_RE.sub(r"\1[REDACTED]", s)
+    s = _TEL_SECRET_RE.sub(r"\1=[REDACTED]", s)
+    s = _TEL_UUID_RE.sub("[UUID]", s)
+    s = _TEL_IPV4_RE.sub("[IP]", s)
+    s = _TEL_IPV6_RE.sub(lambda m: m.group(0) if re.fullmatch(r'\d{2}:\d{2}:\d{2}', m.group(0)) else "[IPV6]", s)
+    s = _TEL_USER_REF_RE.sub("[USER_REF]", s)
+    s = _TEL_LONG_DIGITS_RE.sub("[PIN]", s)
+    return s[:237] + "..." if len(s) > 240 else s
+
+
+def verify_telemetry_signature(cohort_id: str, headers, body: dict) -> bool:
+    if not cohort_id or not re.fullmatch(r'[a-fA-F0-9]{8,32}', cohort_id):
+        return False
+    sig = str((headers.get("X-App-Signature") or headers.get("x-app-signature") or (body or {}).get("sig") or "")).strip()
+    ts_str = str((headers.get("X-App-Timestamp") or headers.get("x-app-timestamp") or (body or {}).get("ts") or "")).strip()
+    if not sig or not ts_str:
+        return False
+    try:
+        ts = int(ts_str)
+        if abs(int(time.time()) - ts) > 900:
+            return False
+        payload = f"telemetry:{cohort_id}:{ts}"
+        expected = hmac.new(CLIENT_HMAC_SECRET.encode("utf-8"), payload.encode("utf-8"), hashlib.sha256).hexdigest()
+        return hmac.compare_digest(sig.lower(), expected.lower())
+    except Exception:
+        return False
+
+
+def get_telemetry_config() -> dict:
+    default_cfg = {"enabled": True, "sample_percent": 25, "min_interval_sec": 1800}
+    try:
+        raw = db.get("__CONFIG_TELEMETRY__")
+        if raw:
+            parsed = json.loads(raw)
+            if isinstance(parsed, dict):
+                return {
+                    "enabled": bool(parsed.get("enabled", True)),
+                    "sample_percent": max(0, min(100, int(parsed.get("sample_percent", 25)))),
+                    "min_interval_sec": max(60, min(86400, int(parsed.get("min_interval_sec", 1800)))),
+                }
+    except Exception:
+        pass
+    return default_cfg
+
+
+def record_panel_sync_anomaly(panel_id: str, is_error: bool, reason: str = "", now_ts: int = None):
+    if not panel_id:
+        return
+    now = int(now_ts if now_ts is not None else time.time())
+    with _TELEMETRY_LOCK:
+        entry = _PANEL_HEALTH_STATE.setdefault(panel_id, {"sync_anomaly_until": 0, "sync_reason": "", "samples": []})
+        if is_error:
+            entry["sync_anomaly_until"] = now + _PANEL_OUTAGE_WINDOW_SEC
+            entry["sync_reason"] = str(reason or "sync_error")[:120]
+        else:
+            entry["sync_anomaly_until"] = 0
+            entry["sync_reason"] = ""
+
+
+def _record_panel_telemetry_samples_locked(cohort_id: str, panel_summaries: list, now: int):
+    cutoff = now - _PANEL_OUTAGE_WINDOW_SEC
+    for ps in panel_summaries or []:
+        if not isinstance(ps, dict):
+            continue
+        pid = str(ps.get("panel_id") or "").strip()
+        if not pid or pid == "unknown":
+            continue
+        ok_cnt = max(0, safe_int(ps.get("ok_count")))
+        fail_cnt = max(0, safe_int(ps.get("fail_count")))
+        stages = ps.get("stages") if isinstance(ps.get("stages"), dict) else {}
+        entry = _PANEL_HEALTH_STATE.setdefault(pid, {"sync_anomaly_until": 0, "sync_reason": "", "samples": []})
+        samples = [s for s in entry.get("samples", []) if s[0] >= cutoff]
+        samples.append((now, cohort_id, ok_cnt, fail_cnt, {str(k)[:32]: safe_int(v) for k, v in stages.items()}))
+        if len(samples) > 100:
+            samples = samples[-100:]
+        entry["samples"] = samples
+        if ok_cnt > 0:
+            entry["sync_anomaly_until"] = 0
+            entry["sync_reason"] = ""
+
+
+def is_panel_degraded(panel_id: str, now_ts: int = None) -> bool:
+    if not panel_id:
+        return False
+    now = int(now_ts if now_ts is not None else time.time())
+    cutoff = now - _PANEL_OUTAGE_WINDOW_SEC
+    with _TELEMETRY_LOCK:
+        entry = _PANEL_HEALTH_STATE.get(panel_id)
+        if not entry:
+            return False
+        if int(entry.get("sync_anomaly_until") or 0) > now:
+            return True
+        samples = [s for s in entry.get("samples", []) if s[0] >= cutoff]
+        entry["samples"] = samples
+        if not samples:
+            return False
+        ok_cohorts = {s[1] for s in samples if s[2] > 0}
+        fail_cohorts = {s[1] for s in samples if s[3] > 0 and s[2] == 0}
+        total_fails = sum(s[3] for s in samples)
+        return len(ok_cohorts) == 0 and len(fail_cohorts) >= 2 and total_fails >= 4
+
+
+def get_panel_health_snapshot(now_ts: int = None) -> dict:
+    now = int(now_ts if now_ts is not None else time.time())
+    cutoff = now - _PANEL_OUTAGE_WINDOW_SEC
+    out = {}
+    with _TELEMETRY_LOCK:
+        for pid, entry in _PANEL_HEALTH_STATE.items():
+            samples = [s for s in entry.get("samples", []) if s[0] >= cutoff]
+            entry["samples"] = samples
+            ok_total = sum(s[2] for s in samples)
+            fail_total = sum(s[3] for s in samples)
+            ok_cohorts = {s[1] for s in samples if s[2] > 0}
+            fail_cohorts = {s[1] for s in samples if s[3] > 0 and s[2] == 0}
+            sync_until = int(entry.get("sync_anomaly_until") or 0)
+            degraded = (sync_until > now) or (len(ok_cohorts) == 0 and len(fail_cohorts) >= 2 and fail_total >= 4)
+            stage_counts = {}
+            for _, _, _, _, st in samples:
+                for sk, sv in st.items():
+                    stage_counts[sk] = stage_counts.get(sk, 0) + sv
+            out[pid] = {
+                "degraded": degraded,
+                "sync_anomaly": sync_until > now,
+                "sync_reason": entry.get("sync_reason") or "",
+                "ok_count_15m": ok_total,
+                "fail_count_15m": fail_total,
+                "ok_cohorts_15m": len(ok_cohorts),
+                "fail_cohorts_15m": len(fail_cohorts),
+                "stages_15m": stage_counts,
+            }
+    return out
+
+
+def sanitize_and_store_telemetry_report(raw_body: dict, now_ts: int = None) -> dict:
+    now = int(now_ts if now_ts is not None else time.time())
+    cohort_id = re.sub(r'[^a-fA-F0-9]', '', str(raw_body.get("cohort_id") or ""))[:16]
+    panel_summaries = []
+    for ps in (raw_body.get("panel_summary") or [])[:10]:
+        if not isinstance(ps, dict):
+            continue
+        raw_stages = ps.get("stages") if isinstance(ps.get("stages"), dict) else {}
+        panel_summaries.append({
+            "panel_id": sanitize_telemetry_text(str(ps.get("panel_id") or "unknown"))[:48],
+            "panel_name": sanitize_telemetry_text(str(ps.get("panel_name") or ""))[:48],
+            "priority": safe_int(ps.get("priority"), 1),
+            "tested_count": max(0, safe_int(ps.get("tested_count"))),
+            "ok_count": max(0, safe_int(ps.get("ok_count"))),
+            "fail_count": max(0, safe_int(ps.get("fail_count"))),
+            "best_latency_ms": safe_int(ps.get("best_latency_ms"), -1),
+            "stages": {sanitize_telemetry_text(str(k))[:32]: max(0, safe_int(v)) for k, v in list(raw_stages.items())[:8]},
+        })
+
+    failed_nodes = []
+    for fn in (raw_body.get("failed_nodes") or [])[:12]:
+        if not isinstance(fn, dict):
+            continue
+        failed_nodes.append({
+            "panel_id": sanitize_telemetry_text(str(fn.get("panel_id") or "unknown"))[:48],
+            "remark": sanitize_telemetry_text(str(fn.get("remark") or "node"))[:64],
+            "transport": sanitize_telemetry_text(str(fn.get("transport") or ""))[:32],
+            "port": max(0, min(65535, safe_int(fn.get("port")))),
+            "stage": sanitize_telemetry_text(str(fn.get("stage") or "unknown"))[:32],
+            "latency_ms": safe_int(fn.get("latency_ms"), -1),
+        })
+
+    logs_clean = [sanitize_telemetry_text(str(line)) for line in (raw_body.get("recent_logs") or [])[:30]]
+
+    report = {
+        "received_at": now,
+        "cohort_id": cohort_id,
+        "event_type": sanitize_telemetry_text(str(raw_body.get("event_type") or "sample"))[:40],
+        "app_version": sanitize_telemetry_text(str(raw_body.get("app_version") or ""))[:24],
+        "version_code": safe_int(raw_body.get("version_code"), 0),
+        "edition": "tv" if str(raw_body.get("edition") or "").lower() == "tv" else "mobile",
+        "android_sdk": safe_int(raw_body.get("android_sdk"), 0),
+        "abi": sanitize_telemetry_text(str(raw_body.get("abi") or ""))[:24],
+        "network_type": sanitize_telemetry_text(str(raw_body.get("network_type") or "unknown"))[:20],
+        "tier": sanitize_telemetry_text(str(raw_body.get("tier") or "normal"))[:16],
+        "auto_server": bool(raw_body.get("auto_server", True)),
+        "gemini_opt": bool(raw_body.get("gemini_opt", False)),
+        "voice_opt": bool(raw_body.get("voice_opt", False)),
+        "psiphon_opt": bool(raw_body.get("psiphon_opt", False)),
+        "panel_summary": panel_summaries,
+        "failed_nodes": failed_nodes,
+        "recent_logs": logs_clean,
+    }
+
+    with _TELEMETRY_LOCK:
+        _record_panel_telemetry_samples_locked(cohort_id, panel_summaries, now)
+        try:
+            raw_existing = db.get("__TELEMETRY_LOGS__")
+            existing = json.loads(raw_existing) if raw_existing else []
+            if not isinstance(existing, list):
+                existing = []
+        except Exception:
+            existing = []
+        existing.append(report)
+        if len(existing) > _MAX_TELEMETRY_REPORTS:
+            existing = existing[-_MAX_TELEMETRY_REPORTS:]
+        db.put("__TELEMETRY_LOGS__", json.dumps(existing, ensure_ascii=False))
+    return report
+
 def generate_secure_10digit_pin(existing_checker) -> str:
     import random
     for _ in range(500):
@@ -146,112 +536,719 @@ def generate_secure_10digit_pin(existing_checker) -> str:
         if not existing_checker(cand):
             return cand
 
+_SYNC_PANELS_LOCK = threading.Lock()
+_SHADOW_SUFFIX_RE = re.compile(r'(_\d{5,6})+$')
+CANONICAL_UNAME_RE = re.compile(r'^(?=.{3,20}$)[a-z][a-z0-9]{0,10}_(\d{8,10})$')
+_SHADOW_UNAME_RE = re.compile(
+    r'^(?:user_\d{6,10}|user_\d+_\d{5,10}|user_(?:app_update|config|admin)[a-z0-9_]*|[a-z][a-z0-9]{0,10}_\d{8,10}|.+_\d{6})$',
+    re.IGNORECASE,
+)
+_TRUNC_SHADOW_UNAME_RE = re.compile(r'^.{14}_\d{5}$', re.IGNORECASE)
+_FOREIGN_USER_PIN_RE = re.compile(r'^user_(\d{6,10})(?:_\d{4,6})?$', re.IGNORECASE)
+_SYS_GARBAGE_UNAME_RE = re.compile(r'^user_(?:app_update|config|admin)[a-z0-9_]*$', re.IGNORECASE)
+
+
+def build_canonical_username(pin: str, raw_name: str = "", source: str = "admin") -> str:
+    """
+    Build a single immutable, collision-free, cross-panel-safe lowercase username (`{prefix}_{full_pin}`, <=20 chars):
+      - GoGuard: ^[a-z0-9_]{3,30}$
+      - PasarGuard: ^[a-zA-Z0-9_]{3,20}$
+      - 3X-UI & Arvan Dashboard: identical string
+    """
+    p = str(pin or "").strip()
+    if not re.fullmatch(r'\d{8,10}', p):
+        raise ValueError(f"Invalid PIN format: {pin!r}")
+    max_prefix = 20 - 1 - len(p)  # 9 chars for 10-digit PIN, 11 for 8-digit PIN
+    raw_l = str(raw_name or "").strip().lower()
+    src = str(source or "admin").strip().lower()
+
+    if src == "telegram" or raw_l.startswith(("telegram", "test tg", "test_tg")):
+        prefix = "tg"
+    elif CANONICAL_UNAME_RE.fullmatch(raw_l) and raw_l.endswith(f"_{p}"):
+        return raw_l
+    else:
+        cleaned = re.sub(r'(_\d{5,10})+$', '', raw_l)
+        slug = re.sub(r'[^a-z0-9]+', '', cleaned)
+        if not slug or slug.startswith(("telegram", "user")) or not slug[0].isalpha():
+            prefix = "u"
+        else:
+            prefix = slug[:max_prefix]
+
+    uname = f"{prefix}_{p}"
+    return uname
+
+
+def build_panel_note(user_data: dict) -> str:
+    """Build structured metadata note shared across 3X-UI, PasarGuard, and GoGuard."""
+    if not isinstance(user_data, dict):
+        return ""
+    pin = str(user_data.get("pin") or "").strip()
+    tg_id = str(user_data.get("telegram_id") or "").strip()
+    if not pin:
+        return ""
+    return f"AsanVPN:{pin};tg:{tg_id}" if tg_id else f"AsanVPN:{pin}"
+
+
+def resolve_panel_username(user_data: dict, panel_id: str) -> str:
+    """
+    Resolve the exact username to use on `panel_id`:
+      1. Existing verified `remote_panel_mappings[panel_id].username` (protects grandfathered Option A users).
+      2. If `user_data['name']` already matches `CANONICAL_UNAME_RE`, use it identically on all panels.
+      3. Otherwise mint canonical `{prefix}_{full_pin}` once via `build_canonical_username`.
+    """
+    if not isinstance(user_data, dict):
+        return ""
+    pin = str(user_data.get("pin") or "").strip()
+    mappings = user_data.get("remote_panel_mappings") or {}
+    if isinstance(mappings, dict) and panel_id:
+        mp = mappings.get(panel_id)
+        if isinstance(mp, dict):
+            prev_u = str(mp.get("username") or "").strip()
+            if prev_u:
+                m_suf = re.search(r'_(\d{6,12})$', prev_u)
+                pin6 = pin[-6:] if len(pin) >= 6 else pin
+                if not m_suf or m_suf.group(1) in (pin, pin6):
+                    return prev_u
+    name_s = str(user_data.get("name") or user_data.get("username") or "").strip()
+    if CANONICAL_UNAME_RE.fullmatch(name_s):
+        return name_s
+    src = "telegram" if (user_data.get("telegram_id") or name_s.lower().startswith(("telegram", "test tg", "test_tg"))) else "admin"
+    return build_canonical_username(pin, name_s, source=src) if pin else re.sub(r'[^a-z0-9_]', '', name_s.lower())[:20]
+
+
+def is_foreign_shadow_name(name: str, own_pin: str = "") -> bool:
+    """Return True when a user display name is actually another user's panel shadow ID or a system KV leak."""
+    u = (name or "").strip()
+    if not u:
+        return False
+    if _SYS_GARBAGE_UNAME_RE.match(u):
+        return True
+    m = _FOREIGN_USER_PIN_RE.match(u)
+    if not m:
+        return False
+    inner = m.group(1)
+    p = str(own_pin or "").strip()
+    if not p:
+        return True
+    p6 = p[-6:] if len(p) >= 6 else p
+    return inner != p and inner != p6
+
+
+def strip_shadow_suffix(name: str) -> str:
+    """Strip trailing _xxxxxx / _xxxxx PIN-suffixes added by panel sync."""
+    return _SHADOW_SUFFIX_RE.sub('', (name or '').strip())
+
+
+def normalize_sync_stem(name: str) -> str:
+    """Normalize a user/panel name into a canonical lowercase alphanumeric_underscore stem."""
+    base = strip_shadow_suffix(name)
+    return re.sub(r'[^a-z0-9]+', '_', base.lower()).strip('_')
+
+
+def is_shadow_panel_username(uname: str, note: str = "") -> bool:
+    """Return True if a remote account looks like an AsanVPN-generated shadow account."""
+    u = (uname or "").strip()
+    n = (note or "").strip()
+    if "asanvpn:" in n.lower() or "asan_pin:" in n.lower():
+        return True
+    if not u:
+        return False
+    return bool(_SHADOW_UNAME_RE.match(u) or (len(u) == 20 and _TRUNC_SHADOW_UNAME_RE.match(u)))
+
+
+def extract_sub_id(sub_url: str) -> str:
+    """Extract trailing subscription token/subId when sufficiently unique."""
+    s = (sub_url or "").strip().rstrip("/")
+    if not s:
+        return ""
+    tail = s.rsplit("/", 1)[-1].split("?", 1)[0].strip()
+    return tail if len(tail) >= 12 else ""
+
+
+def dedupe_remote_users(rem_users: list) -> list:
+    """Deduplicate remote panel user entries by lowercase username, merging multi-inbound metrics."""
+    merged = {}
+    for ru in rem_users or []:
+        uname = (ru.get("username") or ru.get("name") or "").strip()
+        if not uname:
+            continue
+        key = uname.lower()
+        if key not in merged:
+            merged[key] = dict(ru)
+            continue
+        cur = merged[key]
+        cur["used_traffic"] = max(int(cur.get("used_traffic") or 0), int(ru.get("used_traffic") or 0))
+        cur["data_limit"] = max(int(cur.get("data_limit") or 0), int(ru.get("data_limit") or 0))
+        cur["expire"] = max(int(cur.get("expire") or 0), int(ru.get("expire") or 0))
+        if not cur.get("subUrl") and ru.get("subUrl"):
+            cur["subUrl"] = ru["subUrl"]
+        if not cur.get("subId") and ru.get("subId"):
+            cur["subId"] = ru["subId"]
+        if not cur.get("note") and ru.get("note"):
+            cur["note"] = ru["note"]
+        if not cur.get("comment") and ru.get("comment"):
+            cur["comment"] = ru["comment"]
+        if ru.get("status") == "active":
+            cur["status"] = "active"
+    return list(merged.values())
+
+
+def match_remote_user_to_arvan(ru: dict, p_pid: str, user_by_pin: dict):
+    """
+    Strictly match a remote panel user to an existing Arvan user without substring/cross-user collisions.
+    Returns matched Arvan user dict or None.
+    """
+    r_uname = (ru.get("username") or ru.get("name") or "").strip()
+    r_uname_l = r_uname.lower()
+    r_note = (ru.get("note") or "").strip()
+    r_comment = (ru.get("comment") or "").strip()
+    r_sub_url = (ru.get("subUrl") or "").strip().rstrip("/")
+    r_sub_id = (ru.get("subId") or extract_sub_id(r_sub_url)).strip()
+    meta_text = f"{r_comment} {r_note} {r_uname}"
+
+    # Tier 1: Explicit remote_panel_mappings[p_pid] username or subId/subUrl
+    for u in user_by_pin.values():
+        maps = u.get("remote_panel_mappings") or {}
+        if not isinstance(maps, dict):
+            continue
+        m_p = maps.get(p_pid)
+        if isinstance(m_p, dict):
+            m_un = (m_p.get("username") or "").strip().lower()
+            if m_un and m_un == r_uname_l:
+                return u
+        if r_sub_id or r_sub_url:
+            for m_any in maps.values():
+                if not isinstance(m_any, dict):
+                    continue
+                m_sub = (m_any.get("subUrl") or "").strip().rstrip("/")
+                if r_sub_url and m_sub and m_sub == r_sub_url:
+                    return u
+                if r_sub_id and extract_sub_id(m_sub) == r_sub_id:
+                    return u
+
+    # Tier 2: Explicit structured PIN tag (AsanVPN:<pin> / asan_pin:<pin>)
+    for tag_pin in re.findall(r'(?:asanvpn|asan_pin)\s*[:=]\s*(\d{8,10})', meta_text, re.IGNORECASE):
+        if tag_pin in user_by_pin:
+            return user_by_pin[tag_pin]
+
+    # Tier 2b: Canonical immutable username (`{prefix}_{full_pin}`)
+    m_can = CANONICAL_UNAME_RE.fullmatch(r_uname_l)
+    if m_can and m_can.group(1) in user_by_pin:
+        return user_by_pin[m_can.group(1)]
+
+    # Tier 3: Unstructured 8-10 digit PIN in note/comment/username (only if unique in user_by_pin)
+    pin_hits = {p for p in re.findall(r'(?<!\d)(\d{8,10})(?!\d)', meta_text) if p in user_by_pin}
+    if len(pin_hits) == 1:
+        return user_by_pin[next(iter(pin_hits))]
+
+    # Tier 4: Unique 6-digit suffix (_xxxxxx) + normalized stem compatibility
+    m_suf6 = re.search(r'_(\d{6})$', r_uname)
+    if m_suf6:
+        suf6 = m_suf6.group(1)
+        r_stem = normalize_sync_stem(r_uname)
+        cands = []
+        for u in user_by_pin.values():
+            u_pin = str(u.get("pin") or "")
+            if not u_pin.endswith(suf6):
+                continue
+            u_stem = normalize_sync_stem(u.get("name") or "")
+            if r_stem in ("user", "") or u_stem == r_stem or (r_stem and u_stem and (u_stem.startswith(r_stem) or r_stem.startswith(u_stem))):
+                cands.append(u)
+        if len(cands) == 1:
+            return cands[0]
+        if len(cands) > 1:
+            # Disambiguate by oldest canonical user ONLY if all share exact same stem
+            stems = {normalize_sync_stem(u.get("name") or "") for u in cands}
+            if len(stems) == 1:
+                cands.sort(key=lambda u: (int(u.get("created_at") or 0), str(u.get("pin") or "")))
+                return cands[0]
+            return None
+
+    # Tier 4b: PasarGuard 20-char truncated 5-digit suffix (_xxxxx)
+    if len(r_uname) == 20:
+        m_suf5 = re.search(r'_(\d{5})$', r_uname)
+        if m_suf5:
+            suf5 = m_suf5.group(1)
+            r_stem = normalize_sync_stem(r_uname)
+            cands = []
+            for u in user_by_pin.values():
+                u_pin = str(u.get("pin") or "")
+                if len(u_pin) >= 6 and u_pin[-6:-1] == suf5:
+                    u_stem = normalize_sync_stem(u.get("name") or "")
+                    if r_stem and u_stem and (u_stem.startswith(r_stem) or r_stem.startswith(u_stem)):
+                        cands.append(u)
+            if len(cands) == 1:
+                return cands[0]
+
+    # Tier 5: Unique exact normalized name match (never substring `in`)
+    if not is_shadow_panel_username(r_uname, meta_text):
+        r_norm = normalize_sync_stem(r_uname)
+        if r_norm and len(r_norm) >= 2:
+            exact_cands = [u for u in user_by_pin.values() if normalize_sync_stem(u.get("name") or "") == r_norm]
+            if len(exact_cands) == 1:
+                return exact_cands[0]
+
+    return None
+
+
 # ==========================================
 # 3X-UI LOCAL SQLITE SYNCHRONIZATION
 # ==========================================
-def sync_3xui_sqlite(user_data):
+XUI_DB_PATH = "/etc/x-ui/x-ui.db"
+_XUI_RELOAD_LOCK = threading.Lock()
+_XUI_RELOAD_TIMER = None
+
+
+def _schedule_xui_reload(delay_sec: float = 0.4):
+    """Debounced async restart of x-ui only when inbound client entries structurally change."""
+    if XUI_DB_PATH != "/etc/x-ui/x-ui.db":
+        return
+
+    def _do_reload():
+        try:
+            res = subprocess.run(["systemctl", "reload", "x-ui"], capture_output=True, timeout=15)
+            if res.returncode != 0:
+                subprocess.run(["systemctl", "restart", "x-ui"], capture_output=True, timeout=100)
+            logging.info("[3X-UI] Reloaded x-ui service after inbound client change")
+        except Exception as e:
+            logging.warning(f"[3X-UI] Failed to reload x-ui service: {e}")
+
+    global _XUI_RELOAD_TIMER
+    with _XUI_RELOAD_LOCK:
+        if _XUI_RELOAD_TIMER is not None:
+            try:
+                _XUI_RELOAD_TIMER.cancel()
+            except Exception:
+                pass
+        _XUI_RELOAD_TIMER = threading.Timer(delay_sec, _do_reload)
+        _XUI_RELOAD_TIMER.daemon = True
+        _XUI_RELOAD_TIMER.start()
+
+
+def _load_xui_inbounds(cur):
+    """Returns (all_inbounds, valid_inbound_ids, primary_inbound_id) from live x-ui.db."""
+    all_inbounds = cur.execute("SELECT id, enable, settings FROM inbounds ORDER BY enable DESC, id ASC").fetchall()
+    valid_ids = [int(r[0]) for r in all_inbounds]
+    if not valid_ids:
+        return [], [], None
+    primary_id = next((int(r[0]) for r in all_inbounds if int(r[1] or 0) == 1), valid_ids[0])
+    return all_inbounds, valid_ids, primary_id
+
+
+def _sync_xui_client_membership(
+    cur,
+    all_inbounds,
+    valid_inbound_ids,
+    primary_inbound_id,
+    client_id,
+    email,
+    client_uuid,
+    sub_id,
+    comment,
+    total_gb,
+    expiry_ms,
+    enable_int,
+    now_ms,
+):
+    """
+    Ensures a 3X-UI client is attached to live inbounds in `client_inbounds`,
+    `client_traffics` (with no orphaned dead inbound_ids), and `inbounds.settings['clients']`.
+    Returns (resolved_sub_id, structural_changed).
+    """
+    structural_changed = False
+    if client_id is not None and valid_inbound_ids:
+        placeholders = ",".join("?" for _ in valid_inbound_ids)
+        cur.execute(
+            f"DELETE FROM client_inbounds WHERE client_id = ? AND inbound_id NOT IN ({placeholders})",
+            [client_id] + valid_inbound_ids,
+        )
+        for inb_id in valid_inbound_ids:
+            cur.execute(
+                "INSERT OR IGNORE INTO client_inbounds (client_id, inbound_id, flow_override, created_at) VALUES (?, ?, '', ?)",
+                (client_id, inb_id, now_ms),
+            )
+
+    if primary_inbound_id is not None:
+        placeholders = ",".join("?" for _ in valid_inbound_ids)
+        cur.execute("SELECT id, inbound_id, up, down FROM client_traffics WHERE email = ?", (email,))
+        traffic_rows = cur.fetchall()
+        orphan_rows = [r for r in traffic_rows if int(r[1] or 0) not in valid_inbound_ids]
+        valid_rows = [r for r in traffic_rows if int(r[1] or 0) in valid_inbound_ids]
+
+        if valid_rows:
+            cur.execute(
+                f"UPDATE client_traffics SET total = ?, expiry_time = ?, enable = ? WHERE email = ? AND inbound_id IN ({placeholders})",
+                [total_gb, expiry_ms, enable_int, email] + valid_inbound_ids,
+            )
+            if orphan_rows:
+                orphan_up = sum(int(r[2] or 0) for r in orphan_rows)
+                orphan_down = sum(int(r[3] or 0) for r in orphan_rows)
+                if orphan_up or orphan_down:
+                    cur.execute(
+                        "UPDATE client_traffics SET up = up + ?, down = down + ? WHERE id = ?",
+                        (orphan_up, orphan_down, valid_rows[0][0]),
+                    )
+                cur.execute(
+                    f"DELETE FROM client_traffics WHERE email = ? AND inbound_id NOT IN ({placeholders})",
+                    [email] + valid_inbound_ids,
+                )
+        elif orphan_rows:
+            total_up = sum(int(r[2] or 0) for r in orphan_rows)
+            total_down = sum(int(r[3] or 0) for r in orphan_rows)
+            keep_id = orphan_rows[0][0]
+            cur.execute(
+                "UPDATE client_traffics SET inbound_id = ?, enable = ?, up = ?, down = ?, expiry_time = ?, total = ? WHERE id = ?",
+                (primary_inbound_id, enable_int, total_up, total_down, expiry_ms, total_gb, keep_id),
+            )
+            if len(orphan_rows) > 1:
+                extra_ids = [r[0] for r in orphan_rows[1:]]
+                ex_ph = ",".join("?" for _ in extra_ids)
+                cur.execute(f"DELETE FROM client_traffics WHERE id IN ({ex_ph})", extra_ids)
+        else:
+            cur.execute(
+                "INSERT INTO client_traffics (inbound_id, enable, email, up, down, expiry_time, total) VALUES (?, ?, ?, 0, 0, ?, ?)",
+                (primary_inbound_id, enable_int, email, expiry_ms, total_gb),
+            )
+
+    resolved_sub_id = sub_id
+    for inb_id, _inb_enable, inb_settings_raw in all_inbounds:
+        if not inb_settings_raw:
+            continue
+        try:
+            inb_settings = json.loads(inb_settings_raw)
+            cls_list = inb_settings.setdefault("clients", [])
+            found_in_inb = False
+            for c in cls_list:
+                if c.get("email") == email or c.get("id") == client_uuid:
+                    if bool(c.get("enable")) != bool(enable_int):
+                        structural_changed = True
+                    c["totalGB"] = total_gb
+                    c["expiryTime"] = expiry_ms
+                    c["enable"] = bool(enable_int)
+                    if not resolved_sub_id and c.get("subId"):
+                        resolved_sub_id = c.get("subId")
+                    elif resolved_sub_id and not c.get("subId"):
+                        c["subId"] = resolved_sub_id
+                        c["auth"] = resolved_sub_id
+                    found_in_inb = True
+            if not found_in_inb:
+                new_sid = resolved_sub_id or secrets.token_hex(8)
+                resolved_sub_id = new_sid
+                cls_list.append({
+                    "id": client_uuid,
+                    "email": email,
+                    "totalGB": total_gb,
+                    "expiryTime": expiry_ms,
+                    "enable": bool(enable_int),
+                    "subId": new_sid,
+                    "comment": comment or "",
+                    "created_at": now_ms,
+                    "updated_at": now_ms,
+                    "limitIp": 0,
+                    "reset": 0,
+                    "resetDay": 0,
+                    "resetMax": 0,
+                    "resetWeekday": 0,
+                    "security": "",
+                    "tgId": 0,
+                    "auth": new_sid,
+                    "trafficReset": "never",
+                    "trafficResetDay": 1,
+                })
+                structural_changed = True
+            cur.execute(
+                "UPDATE inbounds SET settings = ? WHERE id = ?",
+                (json.dumps(inb_settings, ensure_ascii=False), inb_id),
+            )
+        except Exception as json_err:
+            logging.warning(f"[3X-UI Sync] Inbound {inb_id} settings update error: {json_err}")
+
+    return resolved_sub_id, structural_changed
+
+
+def sync_3xui_sqlite(user_data, allow_create: bool = False, force_disable: bool = False):
     """
     Directly synchronizes user totalGB and expiryTime into local 3X-UI SQLite database (/etc/x-ui/x-ui.db).
-    Guarantees sub-millisecond local update of 3X-UI clients without requiring external web session tokens.
+    Guarantees:
+    1. Zero Cross-User Collisions: Strictly matches client by exact PIN or explicit assigned mapping for this specific PIN.
+    2. Zero-Out Immunity: Never zeroes out or resets an existing client's valid expiry_time if incoming expires_at is None/0.
+    3. Traffic Cap Floor: Never lowers total below consumed (up+down) traffic to prevent auto-eviction by 3X-UI.
+    4. Dynamic Inbound Membership: Attaches/updates clients across ALL live inbounds in x-ui.db (never hardcoded IDs).
+    5. Option 1 Assignment Safety: Only creates missing clients when `allow_create=True`.
     """
-    xui_db_path = "/etc/x-ui/x-ui.db"
+    xui_db_path = XUI_DB_PATH
     if not os.path.exists(xui_db_path):
-        return
+        return (None, None)
     try:
         if isinstance(user_data, str):
             user_data = json.loads(user_data)
         if not isinstance(user_data, dict):
-            return
+            return (None, None)
+
+        pin = str(user_data.get("pin", "")).strip()
+        if not pin or not pin.isdigit() or len(pin) not in (8, 10):
+            return (None, None)
+
+        assigned_pids = user_data.get("panel_ids")
+        if not force_disable and isinstance(assigned_pids, list) and "panel_3xui_default" not in assigned_pids:
+            if len(assigned_pids) > 0 or user_data.get("custom_panel_override") is True:
+                return (None, None)
+
+        name = str(user_data.get("name", "")).strip()
+        is_active = 0 if force_disable else (1 if user_data.get("active", True) else 0)
 
         total_bytes = int(user_data.get("traffic_total_bytes", 0) or 0)
         expires_at = int(user_data.get("expires_at", 0) or 0)
         expiry_ms = expires_at * 1000 if expires_at > 0 else 0
-        is_active = 1 if user_data.get("active", True) else 0
+        pin_suffix = pin[-6:]
 
-        possible_identifiers = set()
-        mappings = user_data.get("remote_panel_mappings") or {}
-        if isinstance(mappings, dict):
-            for p_id, p_info in mappings.items():
-                if isinstance(p_info, dict):
-                    if p_info.get("username"):
-                        possible_identifiers.add(str(p_info["username"]).strip())
-                    if p_info.get("clientUuid"):
-                        possible_identifiers.add(str(p_info["clientUuid"]).strip())
+        allowed_candidate_emails = set()
+        allowed_candidate_emails.add(f"user_{pin}")
+        allowed_candidate_emails.add(f"user_{pin_suffix}")
+        allowed_candidate_emails.add(f"tg_{pin}")
+        clean_tg = re.sub(r'[^a-zA-Z0-9_]', '', name.replace('@', ''))
+        if clean_tg:
+            allowed_candidate_emails.add(f"telegram{clean_tg}_{pin_suffix}")
+            allowed_candidate_emails.add(f"{clean_tg}_{pin_suffix}")
+            allowed_candidate_emails.add(f"telegram{clean_tg}_{pin}")
+            allowed_candidate_emails.add(f"{clean_tg}_{pin}")
 
-        name = str(user_data.get("name", "")).strip()
-        pin = str(user_data.get("pin", "")).strip()
-        if name:
-            possible_identifiers.add(name)
-            clean_tg = re.sub(r'[^a-zA-Z0-9_]', '', name.replace('@', ''))
-            if clean_tg:
-                possible_identifiers.add(clean_tg)
-                if pin:
-                    possible_identifiers.add(f"telegram{clean_tg}_{pin[-6:]}")
-                    possible_identifiers.add(f"{clean_tg}_{pin[-6:]}")
-        if pin:
-            possible_identifiers.add(f"%_{pin[-6:]}")
-            possible_identifiers.add(f"%{pin}%")
+        mapped_sub_ids = set()
+        for map_key in ("remote_panel_mappings", "disabled_panel_mappings"):
+            m_dict = user_data.get(map_key) or {}
+            if isinstance(m_dict, dict):
+                p3 = m_dict.get("panel_3xui_default")
+                if isinstance(p3, dict):
+                    if p3.get("username"):
+                        mapped_u = str(p3["username"]).strip()
+                        if not pqs.is_conflicting_pin_username(mapped_u, pin):
+                            allowed_candidate_emails.add(mapped_u)
+                    if p3.get("subUrl") and "/" in str(p3["subUrl"]):
+                        sid_cand = str(p3["subUrl"]).rstrip("/").split("/")[-1].strip()
+                        if sid_cand:
+                            mapped_sub_ids.add(sid_cand)
 
+        structural_changed = False
         with sqlite3.connect(xui_db_path, timeout=5) as conn:
             cur = conn.cursor()
+            all_inbounds, valid_inbound_ids, primary_inbound_id = _load_xui_inbounds(cur)
+            if not valid_inbound_ids:
+                return (None, None)
+
             matched_emails = set()
-            for ident in possible_identifiers:
-                if "%" in ident:
-                    cur.execute("SELECT email FROM client_traffics WHERE email LIKE ?", (ident,))
-                else:
-                    cur.execute("SELECT email FROM client_traffics WHERE email = ?", (ident,))
+            for cand in allowed_candidate_emails:
+                cur.execute("SELECT email FROM clients WHERE email = ?", (cand,))
+                for row in cur.fetchall():
+                    if row and row[0]:
+                        matched_emails.add(row[0])
+                cur.execute("SELECT email FROM client_traffics WHERE email = ?", (cand,))
                 for row in cur.fetchall():
                     if row and row[0]:
                         matched_emails.add(row[0])
 
-            if not matched_emails and pin:
-                cur.execute("SELECT email FROM client_traffics WHERE email LIKE ?", (f"%{pin[-6:]}%",))
+            for sid_cand in mapped_sub_ids:
+                cur.execute("SELECT email FROM clients WHERE sub_id = ?", (sid_cand,))
                 for row in cur.fetchall():
                     if row and row[0]:
                         matched_emails.add(row[0])
+
+            if not matched_emails and len(pin_suffix) == 6:
+                cur.execute("SELECT email FROM clients WHERE email LIKE ?", (f"%_{pin_suffix}",))
+                for row in cur.fetchall():
+                    if row and row[0] and row[0].endswith(f"_{pin_suffix}"):
+                        matched_emails.add(row[0])
+
+            matched_emails = {
+                e for e in matched_emails
+                if not pqs.is_conflicting_pin_username(e, pin)
+            }
+
+            now_ms = int(time.time() * 1000)
 
             if not matched_emails:
-                return
+                if force_disable or not allow_create:
+                    logging.info(f"[3X-UI Sync] No existing client for PIN {pin}; skipping create (allow_create={allow_create}, force_disable={force_disable})")
+                    return (None, None)
+                new_uuid = str(uuid.uuid4())
+                new_sub_id = secrets.token_hex(8)
+                new_email = resolve_panel_username(user_data, "panel_3xui_default")
+                xui_comment = build_panel_note(user_data) or f"AsanVPN:{pin}"
+
+                safe_expiry_ms = expiry_ms if expiry_ms > 0 else 0
+                rem_override = user_data.get("traffic_remaining_bytes")
+                if total_bytes > 0 and rem_override is not None and int(rem_override) >= 0:
+                    create_total = pqs.compute_panel_target_limit(0, int(rem_override), False)
+                else:
+                    create_total = total_bytes
+                eff_create_active = 0 if (total_bytes > 0 and rem_override is not None and int(rem_override) == 0) else is_active
+
+                created_cid = None
+                try:
+                    cur.execute('''
+                        INSERT INTO clients (
+                            email, sub_id, uuid, password, auth, flow, security, reverse,
+                            wg_private_key, wg_public_key, wg_allowed_ips, wg_pre_shared_key,
+                            wg_keep_alive, wg_forwarded_ports, secret, ad_tag, limit_ip, limit_hwid,
+                            total_gb, expiry_time, enable, tg_id, group_name, comment,
+                            reset, reset_day, reset_weekday, reset_max, traffic_reset, traffic_reset_day,
+                            created_at, updated_at, sync_orphaned_at
+                        ) VALUES (
+                            ?, ?, ?, '', ?, '', '', '',
+                            '', '', '', '',
+                            0, '', '', '', 0, 0,
+                            ?, ?, ?, 0, '', ?,
+                            0, 0, 0, 0, 'never', 1,
+                            ?, ?, 0
+                        )
+                    ''', (new_email, new_sub_id, new_uuid, new_sub_id, create_total, safe_expiry_ms, eff_create_active, xui_comment, now_ms, now_ms))
+                    created_cid = cur.lastrowid
+                except Exception as c_err:
+                    logging.warning(f"[3X-UI Create] Error inserting into clients table: {c_err}")
+
+                new_sub_id, struct_ch = _sync_xui_client_membership(
+                    cur=cur,
+                    all_inbounds=all_inbounds,
+                    valid_inbound_ids=valid_inbound_ids,
+                    primary_inbound_id=primary_inbound_id,
+                    client_id=created_cid,
+                    email=new_email,
+                    client_uuid=new_uuid,
+                    sub_id=new_sub_id,
+                    comment=xui_comment,
+                    total_gb=create_total,
+                    expiry_ms=safe_expiry_ms,
+                    enable_int=eff_create_active,
+                    now_ms=now_ms,
+                )
+                structural_changed = structural_changed or struct_ch
+                conn.commit()
+                logging.info(f"[3X-UI Sync] Created new 3X-UI client {new_email} with subId {new_sub_id} across inbounds {valid_inbound_ids}")
+                if structural_changed:
+                    _schedule_xui_reload()
+                return (new_sub_id, new_email)
+
+            matched_sub_id = None
+            primary_email = None
+            target_total = 0
+            target_expiry = 0
 
             for email in matched_emails:
-                cur.execute(
-                    "UPDATE client_traffics SET total = ?, expiry_time = ?, enable = ? WHERE email = ?",
-                    (total_bytes, expiry_ms, is_active, email)
-                )
+                cur.execute("SELECT id, sub_id, uuid, expiry_time, total_gb, enable FROM clients WHERE email = ?", (email,))
+                c_row = cur.fetchone()
+                existing_cid = c_row[0] if c_row else None
+                existing_sub_id = c_row[1] if c_row else None
+                existing_uuid = c_row[2] if c_row else str(uuid.uuid4())
+                existing_c_exp = c_row[3] if c_row else 0
+                existing_c_tot = c_row[4] if c_row else 0
+                existing_c_en = c_row[5] if c_row else None
 
-            cur.execute("SELECT id, settings FROM inbounds")
-            inbounds = cur.fetchall()
-            for inb_id, inb_settings_raw in inbounds:
-                if not inb_settings_raw:
-                    continue
+                cur.execute("SELECT expiry_time, total, up, down FROM client_traffics WHERE email = ?", (email,))
+                t_row = cur.fetchone()
+                existing_t_exp = t_row[0] if t_row else 0
+                existing_t_tot = t_row[1] if t_row else 0
+                used_bytes = (t_row[2] or 0) + (t_row[3] or 0) if t_row else 0
+
+                if expiry_ms > 0:
+                    target_expiry = expiry_ms
+                elif existing_c_exp and existing_c_exp > 0:
+                    target_expiry = existing_c_exp
+                elif existing_t_exp and existing_t_exp > 0:
+                    target_expiry = existing_t_exp
+                else:
+                    target_expiry = 0
+
+                rem_override = user_data.get("traffic_remaining_bytes")
+                if total_bytes > 0 and rem_override is not None and int(rem_override) >= 0:
+                    target_total = pqs.compute_panel_target_limit(used_bytes, int(rem_override), is_unlimited=False)
+                elif total_bytes > 0:
+                    target_total = total_bytes
+                elif existing_c_tot and existing_c_tot > 0:
+                    target_total = existing_c_tot
+                elif existing_t_tot and existing_t_tot > 0:
+                    target_total = existing_t_tot
+                else:
+                    target_total = 0
+
+                eff_active = is_active
+                if total_bytes > 0 and rem_override is not None and int(rem_override) == 0:
+                    eff_active = 0
+                elif target_total > 0 and used_bytes >= target_total:
+                    eff_active = 0
+                    target_total = max(target_total, used_bytes, pqs.MIN_DISABLED_FINITE_LIMIT_BYTES)
+
+                if existing_c_en is not None and int(existing_c_en) != int(eff_active):
+                    structural_changed = True
+
                 try:
-                    inb_settings = json.loads(inb_settings_raw)
-                    clients = inb_settings.get("clients", [])
-                    modified = False
-                    for c in clients:
-                        c_email = c.get("email", "")
-                        c_id = c.get("id", "")
-                        if c_email in matched_emails or c_id in possible_identifiers:
-                            c["totalGB"] = total_bytes
-                            c["expiryTime"] = expiry_ms
-                            c["enable"] = bool(is_active)
-                            modified = True
-                    if modified:
-                        cur.execute(
-                            "UPDATE inbounds SET settings = ? WHERE id = ?",
-                            (json.dumps(inb_settings, ensure_ascii=False), inb_id)
-                        )
-                except Exception as json_err:
-                    logging.warning(f"[3X-UI Sync] Failed to parse inbound {inb_id} settings: {json_err}")
+                    cur.execute(
+                        "UPDATE clients SET total_gb = ?, expiry_time = ?, enable = ?, updated_at = ? WHERE email = ?",
+                        (target_total, target_expiry, eff_active, now_ms, email),
+                    )
+                except Exception as c_up_err:
+                    logging.warning(f"[3X-UI Sync] Warning updating clients table: {c_up_err}")
+
+                existing_sub_id, struct_ch = _sync_xui_client_membership(
+                    cur=cur,
+                    all_inbounds=all_inbounds,
+                    valid_inbound_ids=valid_inbound_ids,
+                    primary_inbound_id=primary_inbound_id,
+                    client_id=existing_cid,
+                    email=email,
+                    client_uuid=existing_uuid,
+                    sub_id=existing_sub_id,
+                    comment="",
+                    total_gb=target_total,
+                    expiry_ms=target_expiry,
+                    enable_int=eff_active,
+                    now_ms=now_ms,
+                )
+                structural_changed = structural_changed or struct_ch
+
+                if not matched_sub_id and existing_sub_id:
+                    matched_sub_id = existing_sub_id
+                    primary_email = email
 
             conn.commit()
-            logging.info(f"[3X-UI Sync] Synced {matched_emails} in 3X-UI (Total: {total_bytes}, Expiry: {expiry_ms})")
+            logging.info(f"[3X-UI Sync] Synced {matched_emails} across inbounds {valid_inbound_ids} (Total: {target_total}, Expiry: {target_expiry})")
+            if structural_changed:
+                _schedule_xui_reload()
+            return (matched_sub_id, primary_email or next(iter(matched_emails), None))
     except Exception as e:
-        logging.warning(f"[3X-UI Sync] Error synchronizing with /etc/x-ui/x-ui.db: {e}")
+        logging.warning(f"[3X-UI Sync] Error synchronizing with {XUI_DB_PATH}: {e}")
+        return (None, None)
 
 # ==========================================
 # PARSE PROTOCOL NODES INTO JSON DICTS
 # ==========================================
+def sanitize_node_remark(remark: str) -> str:
+    """Sanitizes proxy remarks: strips |📊...|⏳... suffixes and cleans 3X-UI client prefixes."""
+    if not remark:
+        return ""
+    clean_r = remark.split("|")[0].strip()
+    if clean_r.startswith("index-") or clean_r == "index":
+        return "index"
+    if clean_r.startswith("Tunnel-8443-") or clean_r == "Tunnel-8443":
+        return "Tunnel-8443"
+    if clean_r.startswith("Hysteria-Tunnel-") or clean_r == "Hysteria-Tunnel":
+        return "Hysteria-Tunnel"
+    return clean_r
+
+
+_INFO_BANNER_PREFIXES = ("👤", "🔋", "⏳", "📊", "⚠️", "❌", "📅", "🔄", "💎", "📥", "📤")
+_INFO_BANNER_RE = re.compile(
+    r"^\s*(?:👤|🔋|⏳|📊|⚠|❌|📅|🔄|💎|📥|📤)|^\s*\d+(?:\.\d+)?\s*(?:gb|mb|tb|kb|days?|روز)\s*$",
+    re.IGNORECASE,
+)
+
+
+def _is_info_banner_remark(remark_text: str) -> bool:
+    """Returns True for status/info banner dummy links (username, remaining traffic, days left)."""
+    s = str(remark_text or "").strip()
+    if not s:
+        return False
+    return s.startswith(_INFO_BANNER_PREFIXES) or bool(_INFO_BANNER_RE.search(s))
+
+
 def parse_raw_proxy_link(link: str, panel_id: str = "", panel_name: str = "", priority: int = 1) -> dict:
     """Parses vless://, vmess://, trojan://, ss:// URIs into structured node objects."""
     link = link.strip()
@@ -266,15 +1263,23 @@ def parse_raw_proxy_link(link: str, panel_id: str = "", panel_name: str = "", pr
             host, port = host_port.split(":", 1) if ":" in host_port else (host_port, "443")
             query, fragment = query_part.split("#", 1) if "#" in query_part else (query_part, "")
             params = urllib.parse.parse_qs(query)
-            remark = urllib.parse.unquote(fragment) if fragment else f"{proto.upper()} Node"
+            raw_remark = urllib.parse.unquote(fragment) if fragment else f"{proto.upper()} Node"
+            if _is_info_banner_remark(raw_remark):
+                return None
+            remark = sanitize_node_remark(raw_remark)
+            if _is_info_banner_remark(remark):
+                return None
 
+            node_type = params.get("type", ["tcp"])[0]
             return {
                 "protocol": proto,
                 "remark": remark,
                 "server": host,
                 "port": int(port),
                 "uuid": user_part,
-                "type": params.get("type", ["tcp"])[0],
+                "type": node_type,
+                "net": node_type,
+                "extra": params.get("extra", [""])[0],
                 "security": params.get("security", ["none"])[0],
                 "sni": params.get("sni", [""])[0],
                 "path": params.get("path", [""])[0],
@@ -285,6 +1290,10 @@ def parse_raw_proxy_link(link: str, panel_id: str = "", panel_name: str = "", pr
                 "spx": params.get("spx", [""])[0],
                 "fingerprint": params.get("fp", ["chrome"])[0],
                 "serviceName": params.get("serviceName", [""])[0],
+                "encryption": params.get("encryption", ["none"])[0],
+                "mode": params.get("mode", ["auto"])[0],
+                "headerType": params.get("headerType", ["none"])[0],
+                "raw_link": link,
                 "panel_id": panel_id,
                 "panel_name": panel_name,
                 "panel_priority": priority
@@ -293,9 +1302,12 @@ def parse_raw_proxy_link(link: str, panel_id: str = "", panel_name: str = "", pr
             b64_str = link[8:]
             decoded = base64.b64decode(b64_str + "==").decode("utf-8", errors="ignore")
             cfg = json.loads(decoded)
+            raw_vmess_remark = cfg.get("ps", "VMess Node")
+            if _is_info_banner_remark(raw_vmess_remark):
+                return None
             return {
                 "protocol": "vmess",
-                "remark": cfg.get("ps", "VMess Node"),
+                "remark": sanitize_node_remark(raw_vmess_remark),
                 "server": cfg.get("add", ""),
                 "port": int(cfg.get("port", 443)),
                 "uuid": cfg.get("id", ""),
@@ -306,6 +1318,150 @@ def parse_raw_proxy_link(link: str, panel_id: str = "", panel_name: str = "", pr
                 "path": cfg.get("path", ""),
                 "hostHeader": cfg.get("host", ""),
                 "cipher": "auto",
+                "raw_link": link,
+                "panel_id": panel_id,
+                "panel_name": panel_name,
+                "panel_priority": priority
+            }
+        elif link.startswith("hysteria2://") or link.startswith("hy2://") or link.startswith("hysteria://"):
+            proto = "hysteria"
+            if link.startswith("hysteria2://"):
+                prefix_len = len("hysteria2://")
+            elif link.startswith("hy2://"):
+                prefix_len = len("hy2://")
+            else:
+                prefix_len = len("hysteria://")
+            rest = link[prefix_len:]
+            user_part, host_part = rest.split("@", 1) if "@" in rest else ("", rest)
+            host_port, query_part = host_part.split("?", 1) if "?" in host_part else (host_part, "")
+            host, port = host_port.split(":", 1) if ":" in host_port else (host_port, "443")
+            query, fragment = query_part.split("#", 1) if "#" in query_part else (query_part, "")
+            params = urllib.parse.parse_qs(query)
+            raw_remark = urllib.parse.unquote(fragment) if fragment else "Hysteria Node"
+            if _is_info_banner_remark(raw_remark):
+                return None
+            remark = sanitize_node_remark(raw_remark)
+
+            sni_val = params.get("sni", [""])[0]
+            sec_val = params.get("security", ["tls"])[0]
+            return {
+                "protocol": "hysteria",
+                "remark": remark,
+                "server": host,
+                "port": int(port),
+                "uuid": user_part,
+                "password": user_part,
+                "type": "udp",
+                "security": sec_val,
+                "sni": sni_val,
+                "hostHeader": sni_val or host,
+                "raw_link": link,
+                "panel_id": panel_id,
+                "panel_name": panel_name,
+                "panel_priority": priority
+            }
+        elif link.startswith("wireguard://") or link.startswith("wg://"):
+            proto = "wireguard"
+            prefix_len = len("wireguard://") if link.startswith("wireguard://") else len("wg://")
+            rest = link[prefix_len:]
+            user_part, host_part = rest.split("@", 1) if "@" in rest else ("", rest)
+            host_port, query_part = host_part.split("?", 1) if "?" in host_part else (host_part, "")
+            host, port = host_port.split(":", 1) if ":" in host_port else (host_port, "51820")
+            query, fragment = query_part.split("#", 1) if "#" in query_part else (query_part, "")
+            params = urllib.parse.parse_qs(query)
+            remark = urllib.parse.unquote(fragment).strip() if fragment else "WireGuard Node"
+            if _is_info_banner_remark(remark):
+                return None
+            secret_key = urllib.parse.unquote(user_part)
+            public_key = params.get("publickey", [""])[0] or params.get("public_key", [""])[0]
+            address = params.get("address", ["10.0.11.101/32"])[0]
+            allowed_ips = params.get("allowedips", ["0.0.0.0/0,::/0"])[0]
+
+            return {
+                "protocol": "wireguard",
+                "remark": remark,
+                "server": host,
+                "port": int(port) if str(port).isdigit() else 51820,
+                "uuid": secret_key,
+                "password": secret_key,
+                "pbk": public_key,
+                "path": address,
+                "hostHeader": address,
+                "type": "udp",
+                "security": "wireguard",
+                "sni": host,
+                "fingerprint": "chrome",
+                "raw_link": link,
+                "panel_id": panel_id,
+                "panel_name": panel_name,
+                "panel_priority": priority
+            }
+        elif link.startswith("ss://"):
+            proto = "shadowsocks"
+            rest = link[5:]
+            query, fragment = rest.split("#", 1) if "#" in rest else (rest, "")
+            remark = urllib.parse.unquote(fragment).strip() if fragment else "Shadowsocks Node"
+            if _is_info_banner_remark(remark):
+                return None
+            if "@" in query:
+                user_part, server_part = query.split("@", 1)
+                try:
+                    user_decoded = base64.b64decode(user_part + "==").decode("utf-8", errors="ignore")
+                    cipher, password = user_decoded.split(":", 1) if ":" in user_decoded else ("chacha20-ietf-poly1305", user_decoded)
+                except Exception:
+                    cipher, password = "chacha20-ietf-poly1305", user_part
+                host, port = server_part.split(":", 1) if ":" in server_part else (server_part, "8388")
+            else:
+                try:
+                    decoded = base64.b64decode(query + "==").decode("utf-8", errors="ignore")
+                    user_part, server_part = decoded.split("@", 1) if "@" in decoded else ("", decoded)
+                    cipher, password = user_part.split(":", 1) if ":" in user_part else ("chacha20-ietf-poly1305", user_part)
+                    host, port = server_part.split(":", 1) if ":" in server_part else (server_part, "8388")
+                except Exception:
+                    host, port, cipher, password = "127.0.0.1", "8388", "chacha20-ietf-poly1305", ""
+            return {
+                "protocol": "shadowsocks",
+                "remark": remark,
+                "server": host,
+                "port": int(port) if str(port).isdigit() else 8388,
+                "password": password,
+                "cipher": cipher,
+                "type": "tcp",
+                "security": "none",
+                "raw_link": link,
+                "panel_id": panel_id,
+                "panel_name": panel_name,
+                "panel_priority": priority
+            }
+        elif "://" in link:
+            # Generic fallback parser to ensure NO upstream panel link is EVER silently dropped
+            proto = link.split("://", 1)[0].lower()
+            rest = link.split("://", 1)[1]
+            user_part, host_part = rest.split("@", 1) if "@" in rest else ("", rest)
+            host_port, query_part = host_part.split("?", 1) if "?" in host_part else (host_part, "")
+            host, port = host_port.split(":", 1) if ":" in host_port else (host_port, "443")
+            query, fragment = query_part.split("#", 1) if "#" in query_part else (query_part, "")
+            params = urllib.parse.parse_qs(query)
+            remark = urllib.parse.unquote(fragment).strip() if fragment else f"{proto.upper()} Node"
+            if _is_info_banner_remark(remark):
+                return None
+            return {
+                "protocol": proto,
+                "remark": remark,
+                "server": host,
+                "port": int(port) if str(port).isdigit() else 443,
+                "uuid": urllib.parse.unquote(user_part),
+                "password": urllib.parse.unquote(user_part),
+                "pbk": params.get("pbk", [""])[0] or params.get("publickey", [""])[0],
+                "sid": params.get("sid", [""])[0],
+                "spx": params.get("spx", [""])[0],
+                "sni": params.get("sni", [""])[0],
+                "path": params.get("path", [""])[0] or params.get("address", [""])[0],
+                "hostHeader": params.get("host", [""])[0] or params.get("sni", [""])[0],
+                "type": params.get("type", ["tcp"])[0],
+                "security": params.get("security", ["none"])[0],
+                "fingerprint": params.get("fp", ["chrome"])[0],
+                "raw_link": link,
                 "panel_id": panel_id,
                 "panel_name": panel_name,
                 "panel_priority": priority
@@ -317,9 +1473,10 @@ def parse_raw_proxy_link(link: str, panel_id: str = "", panel_name: str = "", pr
 def fetch_subscription_data(url: str, timeout: int = 8) -> dict:
     """Fetches a subscription URL and extracts userinfo header + decoded node lines."""
     req = urllib.request.Request(url, headers={"User-Agent": "v2rayN/6.23 AsanVPN-Core/1.0"})
-    res_data = {"user_info": None, "nodes_raw": []}
+    res_data = {"user_info": None, "nodes_raw": [], "http_status": None, "error": None}
     try:
         with urllib.request.urlopen(req, timeout=timeout, context=INSECURE_SSL_CTX) as res:
+            res_data["http_status"] = getattr(res, "status", 200)
             sub_info = res.headers.get("Subscription-Userinfo") or res.headers.get("subscription-userinfo")
             if sub_info:
                 info_dict = {}
@@ -333,16 +1490,1383 @@ def fetch_subscription_data(url: str, timeout: int = 8) -> dict:
                 res_data["user_info"] = info_dict
 
             body = res.read().decode("utf-8", errors="ignore").strip()
-            # Try base64 decoding
-            try:
-                decoded = base64.b64decode(body + "==").decode("utf-8", errors="ignore")
-                lines = [l.strip() for l in decoded.splitlines() if l.strip()]
-            except Exception:
+            # If plain-text links are returned (e.g. GoGuard or unencoded subscriptions)
+            if body.startswith("vless://") or body.startswith("vmess://") or body.startswith("trojan://") or body.startswith("ss://") or body.startswith("hysteria2://") or body.startswith("hy2://") or body.startswith("hysteria://") or body.startswith("wireguard://") or body.startswith("wg://"):
                 lines = [l.strip() for l in body.splitlines() if l.strip()]
+            else:
+                # Try base64 decoding
+                try:
+                    decoded = base64.b64decode(body + "==").decode("utf-8", errors="ignore")
+                    lines = [l.strip() for l in decoded.splitlines() if l.strip()]
+                except Exception:
+                    lines = [l.strip() for l in body.splitlines() if l.strip()]
             res_data["nodes_raw"] = lines
+    except urllib.error.HTTPError as he:
+        res_data["http_status"] = he.code
+        res_data["error"] = f"HTTP {he.code}"
+        logging.warning(f"Error fetching sub url {url}: HTTP {he.code}")
     except Exception as e:
+        res_data["error"] = str(e)
         logging.warning(f"Error fetching sub url {url}: {e}")
     return res_data
+
+# ==========================================
+# REMOTE PANEL API CLIENT & TOKEN CACHE
+# ==========================================
+PANEL_JWT_CACHE = {}
+
+def normalize_panel_url(panel_url: str) -> str:
+    url = (panel_url or "").strip().rstrip("/")
+    if url.endswith("/dashboard"):
+        url = url[:-10].rstrip("/")
+    return url
+
+def get_panel_jwt_token(panel_url: str, username: str, password: str, force_refresh: bool = False) -> str:
+    """
+    Retrieves or refreshes an OAuth2 JWT Bearer token for PasarGuard / Marzban / FastAPI panels.
+    Caches token in memory for efficiency.
+    """
+    if not panel_url or not username or not password:
+        return ""
+    base_url = normalize_panel_url(panel_url)
+    cache_key = f"{base_url}:{username}"
+    now = time.time()
+    if not force_refresh and cache_key in PANEL_JWT_CACHE:
+        entry = PANEL_JWT_CACHE[cache_key]
+        if now < entry.get("expires_at", 0):
+            return entry.get("token", "")
+
+    endpoints = [
+        f"{base_url}/api/admin/token",
+        f"{base_url}/dashboard/api/admin/token",
+        f"{base_url}/api/token"
+    ]
+    data = urllib.parse.urlencode({"username": username, "password": password}).encode("utf-8")
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AsanVPN/1.0",
+        "Content-Type": "application/x-www-form-urlencoded",
+        "Accept": "application/json"
+    }
+    for ep in endpoints:
+        try:
+            req = urllib.request.Request(ep, data=data, headers=headers, method="POST")
+            with urllib.request.urlopen(req, timeout=7, context=INSECURE_SSL_CTX) as res:
+                if res.status == 200:
+                    resp = json.loads(res.read().decode("utf-8"))
+                    tok = resp.get("access_token")
+                    if tok:
+                        PANEL_JWT_CACHE[cache_key] = {
+                            "token": tok,
+                            "expires_at": now + 1800 # 30 min cache
+                        }
+                        return tok
+        except Exception as e:
+            logging.debug(f"[PanelJWT] Failed on {ep}: {e}")
+    return ""
+
+def parse_expire_to_epoch(exp_val) -> int:
+    """Safely converts ISO-8601 strings ('2027-09-18T13:32:22Z'), numbers, or None to Unix epoch timestamp."""
+    if not exp_val:
+        return 0
+    if isinstance(exp_val, (int, float)):
+        return int(exp_val)
+    if isinstance(exp_val, str):
+        exp_str = exp_val.strip()
+        if not exp_str or exp_str.lower() in ["none", "null", "0"]:
+            return 0
+        if exp_str.isdigit():
+            return int(exp_str)
+        try:
+            from datetime import datetime
+            dt = datetime.fromisoformat(exp_str.replace("Z", "+00:00"))
+            return int(dt.timestamp())
+        except Exception:
+            try:
+                import email.utils
+                return int(email.utils.parsedate_to_datetime(exp_str).timestamp())
+            except Exception:
+                return 0
+    return 0
+
+def safe_int(val, default=0) -> int:
+    """Safely parses integer values without throwing ValueError."""
+    try:
+        if val is None or str(val).strip() == "":
+            return default
+        return int(float(val))
+    except Exception:
+        return default
+
+def get_pasarguard_auth_headers(panel: dict, force_refresh: bool = False) -> dict:
+    """
+    Returns authenticated HTTP headers for a PasarGuard / Marzban panel.
+    Supports both API Key (`authType == 'apiKey'` or apiKey present without user/pass)
+    and OAuth2 JWT Bearer login (`username` + `password`).
+    """
+    p_url = (panel.get("url") or "").rstrip("/")
+    p_auth = (panel.get("authType") or "apiKey").lower()
+    p_key = (panel.get("apiKey") or "").strip()
+    p_user = (panel.get("username") or "").strip()
+    p_pass = (panel.get("password") or "").strip()
+
+    base_headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AsanVPN/1.0",
+        "Accept": "application/json",
+    }
+
+    use_api_key = bool(p_key) and (p_auth == "apikey" or not (p_user and p_pass))
+    if use_api_key:
+        return {
+            **base_headers,
+            "Authorization": f"ApiKey {p_key}",
+            "X-API-KEY": p_key,
+        }
+
+    if p_user and p_pass:
+        tok = get_panel_jwt_token(p_url, p_user, p_pass, force_refresh=force_refresh)
+        if tok:
+            return {
+                **base_headers,
+                "Authorization": f"Bearer {tok}",
+            }
+
+    if p_key:
+        return {
+            **base_headers,
+            "Authorization": f"ApiKey {p_key}",
+            "X-API-KEY": p_key,
+        }
+    return {}
+
+
+PASARGUARD_GROUP_CACHE = {}
+
+
+def get_pasarguard_group_ids(panel: dict, headers: dict) -> list:
+    """Discovers default group_ids for a PasarGuard panel (e.g. [4] on AppleMarket vs [1,2,3,6] on DarkLink)."""
+    explicit = panel.get("groupIds") or panel.get("group_ids")
+    if isinstance(explicit, list) and explicit:
+        return [int(g) for g in explicit]
+    p_id = panel.get("id") or panel.get("url") or ""
+    if p_id in PASARGUARD_GROUP_CACHE and PASARGUARD_GROUP_CACHE[p_id]:
+        return PASARGUARD_GROUP_CACHE[p_id]
+    p_url = (panel.get("url") or "").rstrip("/")
+    sampled_users = []
+    try:
+        req = urllib.request.Request(f"{p_url}/api/users?offset=0&limit=50", headers=headers)
+        with urllib.request.urlopen(req, timeout=8, context=INSECURE_SSL_CTX) as res:
+            if res.status == 200:
+                body = json.loads(res.read().decode("utf-8"))
+                sampled_users = body.get("users", []) if isinstance(body, dict) else (body if isinstance(body, list) else [])
+    except Exception:
+        sampled_users = []
+    chosen = pqs.choose_pasarguard_default_group_ids(panel, sampled_users)
+    if chosen and sampled_users:
+        PASARGUARD_GROUP_CACHE[p_id] = chosen
+    return chosen
+
+
+def fetch_pasarguard_remote_users(panel_or_url, username: str = "", password: str = "", sub_base_url: str = "", raise_on_error: bool = False) -> list:
+    """
+    Fetches all users and their subscription URLs from a PasarGuard / Marzban panel
+    supporting both apiKey and user/pass authentication.
+    """
+    if isinstance(panel_or_url, dict):
+        panel = panel_or_url
+        base_url = (panel.get("url") or "").rstrip("/")
+        sub_base_url = (panel.get("subBaseUrl") or "").rstrip("/")
+    else:
+        base_url = str(panel_or_url or "").rstrip("/")
+        panel = {
+            "url": base_url,
+            "authType": "userPass" if (username and password) else "apiKey",
+            "username": username,
+            "password": password,
+            "subBaseUrl": sub_base_url,
+        }
+
+    headers = get_pasarguard_auth_headers(panel, force_refresh=False)
+    if not headers:
+        headers = get_pasarguard_auth_headers(panel, force_refresh=True)
+    if not headers:
+        if raise_on_error:
+            raise RuntimeError("احراز هویت پنل پاسارگاد با کلید/رمز فعلی انجام نشد")
+        return []
+
+    users_list = []
+    try:
+        offset = 0
+        limit = 100
+        while True:
+            req = urllib.request.Request(f"{base_url}/api/users?offset={offset}&limit={limit}", headers=headers)
+            with urllib.request.urlopen(req, timeout=8, context=INSECURE_SSL_CTX) as res:
+                if res.status != 200:
+                    break
+                body = json.loads(res.read().decode("utf-8"))
+                batch = body.get("users", []) if isinstance(body, dict) else (body if isinstance(body, list) else [])
+                if not batch:
+                    break
+                users_list.extend(batch)
+                if len(batch) < limit or len(users_list) >= 500:
+                    break
+                offset += limit
+    except Exception as e:
+        logging.warning(f"[fetch_pasarguard_remote_users] Error fetching user list from {base_url}: {e}")
+        if raise_on_error:
+            raise
+        return []
+
+    results = []
+    for u in users_list:
+        uname = u.get("username") if isinstance(u, dict) else str(u)
+        if not uname:
+            continue
+        sub_url = u.get("subscription_url") or ""
+        data_limit = safe_int(u.get("data_limit")) if isinstance(u, dict) else 0
+        used_traffic = safe_int(u.get("used_traffic")) if isinstance(u, dict) else 0
+        expire = parse_expire_to_epoch(u.get("expire")) if isinstance(u, dict) else 0
+
+        if not sub_url or not data_limit or not expire:
+            try:
+                r_detail = urllib.request.Request(f"{base_url}/api/user/{urllib.parse.quote(uname)}", headers=headers)
+                with urllib.request.urlopen(r_detail, timeout=6, context=INSECURE_SSL_CTX) as res_d:
+                    if res_d.status == 200:
+                        u_data = json.loads(res_d.read().decode("utf-8"))
+                        sub_url = u_data.get("subscription_url") or sub_url
+                        if not data_limit:
+                            data_limit = safe_int(u_data.get("data_limit"))
+                        if not used_traffic:
+                            used_traffic = safe_int(u_data.get("used_traffic"))
+                        if not expire:
+                            expire = parse_expire_to_epoch(u_data.get("expire"))
+            except Exception as e:
+                logging.debug(f"[fetch_pasarguard_remote_users] Detail fetch error for {uname}: {e}")
+
+        if sub_url and sub_url.startswith("/"):
+            if sub_base_url:
+                sub_url = sub_base_url.rstrip("/") + sub_url
+            else:
+                sub_url = base_url + sub_url
+
+        results.append({
+            "name": uname,
+            "username": uname,
+            "subUrl": sub_url,
+            "data_limit": data_limit,
+            "used_traffic": used_traffic,
+            "expire": expire,
+            "note": (u.get("note") or "") if isinstance(u, dict) else "",
+            "status": u.get("status", "active") if isinstance(u, dict) else "active",
+            "panelType": "pasarguard"
+        })
+
+    return results
+
+GUARD_PROTOCOL_TYPES = ("goguard", "guard", "solidlayer")
+
+
+def is_guard_protocol_type(p_type: str) -> bool:
+    return str(p_type or "").strip().lower() in GUARD_PROTOCOL_TYPES
+
+
+def _chunk_list(items: list, size: int = 10):
+    seq = list(items or [])
+    for i in range(0, len(seq), max(1, int(size))):
+        yield seq[i:i + max(1, int(size))]
+
+
+def get_guard_jwt_token(panel_url: str, username: str, password: str, force_refresh: bool = False) -> str:
+    """Retrieves or refreshes a Bearer JWT token for GuardCore/SolidLayer panels via POST /api/admins/token."""
+    if not panel_url or not username or not password:
+        return ""
+    base_url = normalize_panel_url(panel_url)
+    cache_key = f"guard:{base_url}:{username}"
+    now = time.time()
+    if not force_refresh and cache_key in PANEL_JWT_CACHE:
+        entry = PANEL_JWT_CACHE[cache_key]
+        if now < entry.get("expires_at", 0):
+            return entry.get("token", "")
+
+    payload = json.dumps({"username": username, "password": password}).encode("utf-8")
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AsanVPN/1.0",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+    }
+    try:
+        req = urllib.request.Request(f"{base_url}/api/admins/token", data=payload, headers=headers, method="POST")
+        with urllib.request.urlopen(req, timeout=8, context=INSECURE_SSL_CTX) as res:
+            if res.status == 200:
+                resp = json.loads(res.read().decode("utf-8"))
+                tok = str(resp.get("token") or resp.get("access_token") or "").strip()
+                if tok:
+                    PANEL_JWT_CACHE[cache_key] = {"token": tok, "expires_at": now + 1800}
+                    return tok
+    except Exception as ge:
+        logging.warning(f"[GuardJWT] Login failed for {base_url}: {ge}")
+    return ""
+
+
+def get_guard_panel_connection(
+    panel: dict = None,
+    panel_url: str = "",
+    api_key: str = "",
+    sub_base_url: str = "",
+    panel_type: str = "",
+    username: str = "",
+    password: str = "",
+    auth_type: str = "",
+) -> tuple:
+    """Resolves (base_url, auth_headers, sub_base, p_type) cleanly for GoGuard and SolidLayer panels."""
+    p = panel if isinstance(panel, dict) else {}
+    p_type = str(panel_type or p.get("type") or "goguard").strip().lower()
+    raw_url = (panel_url or p.get("url") or "").strip()
+    if not raw_url and p_type in ("goguard", "guard"):
+        raw_url = "https://core.erfjab.com"
+    base_url = normalize_panel_url(raw_url)
+
+    raw_sub = (sub_base_url or p.get("subBaseUrl") or "").strip()
+    if not raw_sub and p_type in ("goguard", "guard"):
+        raw_sub = "https://versub.bertly.top"
+    sub_base = raw_sub.rstrip("/")
+
+    key = (api_key or p.get("apiKey") or "").strip()
+    uname = (username or p.get("username") or "").strip()
+    passwd = (password or p.get("password") or "").strip()
+    a_type = (auth_type or p.get("authType") or "apiKey").strip()
+
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AsanVPN/1.0",
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+    }
+    if a_type != "userPass" and key:
+        headers["X-API-Key"] = key
+    elif uname and passwd and base_url:
+        tok = get_guard_jwt_token(base_url, uname, passwd)
+        if tok:
+            headers["Authorization"] = f"Bearer {tok}"
+        elif key:
+            headers["X-API-Key"] = key
+    elif key:
+        headers["X-API-Key"] = key
+    elif p_type in ("goguard", "guard"):
+        headers["X-API-Key"] = "7c704f070ae553721bfa91b4bcfeb84e2eaa8109d09e56d00b471e9001ed5206"
+
+    return base_url, headers, sub_base, p_type
+
+
+def fetch_goguard_raw_items(g_url: str, g_key: str = "", max_pages: int = 25, raise_on_error: bool = False, auth_headers: dict = None) -> list:
+    """Paginates GoGuard/SolidLayer `/api/subscriptions?page={page}&limit=100` cleanly across all pages."""
+    base_url = (g_url or "https://core.erfjab.com").strip().rstrip("/")
+    if base_url.endswith("/dashboard"):
+        base_url = base_url[:-10].rstrip("/")
+    if isinstance(auth_headers, dict) and auth_headers:
+        headers = {**auth_headers}
+    else:
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AsanVPN/1.0",
+            "X-API-Key": g_key,
+            "Accept": "application/json",
+        }
+    collected = []
+    seen_unames = set()
+    for page in range(1, max_pages + 1):
+        try:
+            req = urllib.request.Request(f"{base_url}/api/subscriptions?page={page}&limit=100", headers=headers)
+            with urllib.request.urlopen(req, timeout=8, context=INSECURE_SSL_CTX) as res:
+                if res.status != 200:
+                    raise RuntimeError(f"HTTP {res.status}")
+                body = json.loads(res.read().decode("utf-8"))
+        except Exception as ge:
+            if raise_on_error:
+                raise
+            logging.warning(f"[fetch_goguard_raw_items] Page {page} error: {ge}")
+            break
+
+        items = body.get("items", []) if isinstance(body, dict) else []
+        if not items:
+            break
+        for it in items:
+            uname = str(it.get("username") or "").strip().lower()
+            if uname and uname in seen_unames:
+                continue
+            if uname:
+                seen_unames.add(uname)
+            collected.append(it)
+
+        total = safe_int(body.get("total")) if isinstance(body, dict) else 0
+        if total > 0 and len(collected) >= total:
+            break
+        if total == 0 and len(items) < 100:
+            break
+    return collected
+
+
+def fetch_goguard_remote_users(panel_url: str, api_key: str = "", sub_base_url: str = "", panel_type: str = "goguard", auth_headers: dict = None) -> list:
+    """
+    Fetches all subscriptions from GoGuard/SolidLayer panel across all pages.
+    Returns list of dicts with: name, username, subUrl, data_limit, used_traffic, expire, note, panelType.
+    """
+    results = []
+    for it in fetch_goguard_raw_items(panel_url, api_key, auth_headers=auth_headers):
+        uname = it.get("username") or ""
+        sub_link = it.get("subscription_link") or ""
+        if sub_link and sub_link.startswith("/") and sub_base_url:
+            sub_link = sub_base_url.rstrip("/") + sub_link
+        elif not sub_link and it.get("access_key") and sub_base_url:
+            sub_link = f"{sub_base_url.rstrip('/')}/access/{it['access_key']}"
+        is_enabled = pqs.parse_goguard_enabled(it)
+        results.append({
+            "name": uname,
+            "username": uname,
+            "subUrl": sub_link,
+            "data_limit": int(it.get("limit_usage") or 0),
+            "used_traffic": int(it.get("total_usage") or 0),
+            "expire": int(it.get("limit_expire") or 0),
+            "note": it.get("note") or "",
+            "enabled": is_enabled,
+            "status": "active" if is_enabled else "disabled",
+            "panelType": panel_type or "goguard"
+        })
+    return results
+
+def sync_pasarguard_user(panel, user_data, safe_name, pin, traffic_total_bytes, expire_ts, allow_create: bool = False, force_disable: bool = False):
+    """
+    Syncs user to PasarGuard / Marzban panel (supports both apiKey and userPass).
+    If user exists, PUT /api/user/{username} to update data_limit & expire (or disable in-place on `force_disable`).
+    If not, creates ONLY when `allow_create=True`.
+    Returns (sub_url, matched_uname, used_traffic).
+    """
+    p_id = panel.get("id") or ""
+    p_url = (panel.get("url") or "https://pl.applemarket13.ir").rstrip("/")
+    sub_base = (panel.get("subBaseUrl") or "").rstrip("/")
+    auth_headers = get_pasarguard_auth_headers(panel)
+    if not auth_headers:
+        return ("", safe_name, 0)
+
+    headers = {
+        **auth_headers,
+        "Content-Type": "application/json"
+    }
+
+    target_uname = resolve_panel_username(user_data, p_id) or safe_name
+    raw_name = str(user_data.get("name") or user_data.get("username") or "").strip()
+    panel_note = build_panel_note(user_data) or (f"AsanVPN:{pin}" if pin else "")
+    candidate_names = []
+    for map_key in ("remote_panel_mappings", "disabled_panel_mappings"):
+        m_dict = user_data.get(map_key) or {}
+        if isinstance(m_dict, dict) and p_id in m_dict and isinstance(m_dict[p_id], dict):
+            prev_u = str(m_dict[p_id].get("username") or "").strip()
+            if prev_u and prev_u not in candidate_names:
+                candidate_names.append(prev_u)
+    for cand in [target_uname, safe_name, f"user_{pin}"]:
+        if cand and cand not in candidate_names:
+            candidate_names.append(cand)
+    pin_suffix = pin[-6:] if len(pin) >= 6 else pin
+
+    matched_uname = None
+    sub_url = ""
+    used_traffic = 0
+    matched_group_ids = None
+
+    for c_name in candidate_names:
+        if pqs.is_conflicting_pin_username(c_name, pin):
+            continue
+        try:
+            req_chk = urllib.request.Request(f"{p_url}/api/user/{urllib.parse.quote(c_name)}", headers=headers)
+            with urllib.request.urlopen(req_chk, timeout=6, context=INSECURE_SSL_CTX) as res_chk:
+                if res_chk.status == 200:
+                    chk_data = json.loads(res_chk.read().decode("utf-8"))
+                    chk_note = str(chk_data.get("note") or "")
+                    # Guard against hijacking a different user's account with identical safe_name
+                    if pin and "AsanVPN:" in chk_note and f"AsanVPN:{pin}" not in chk_note:
+                        continue
+                    chk_uname = str(chk_data.get("username") or "")
+                    if pqs.is_conflicting_pin_username(chk_uname, pin):
+                        continue
+                    matched_uname = chk_data.get("username")
+                    sub_url = chk_data.get("subscription_url") or ""
+                    used_traffic = safe_int(chk_data.get("used_traffic"))
+                    matched_group_ids = chk_data.get("group_ids") if isinstance(chk_data.get("group_ids"), list) else []
+                    break
+        except Exception:
+            pass
+
+    if not matched_uname and pin_suffix:
+        try:
+            offset = 0
+            while offset < 2000:
+                req_list = urllib.request.Request(f"{p_url}/api/users?offset={offset}&limit=100", headers=headers)
+                with urllib.request.urlopen(req_list, timeout=8, context=INSECURE_SSL_CTX) as res_l:
+                    if res_l.status != 200:
+                        break
+                    users_l = json.loads(res_l.read().decode("utf-8")).get("users", [])
+                    if not users_l:
+                        break
+                    for it in users_l:
+                        u_it = str(it.get("username") or "")
+                        n_it = str(it.get("note") or "")
+                        if pin and (f"AsanVPN:{pin}" in n_it or re.search(rf"(?<!\d){re.escape(pin)}(?!\d)", u_it) or re.search(rf"(?<!\d){re.escape(pin)}(?!\d)", n_it)):
+                            matched_uname = u_it
+                            sub_url = it.get("subscription_url") or ""
+                            used_traffic = safe_int(it.get("used_traffic"))
+                            matched_group_ids = it.get("group_ids") if isinstance(it.get("group_ids"), list) else []
+                            break
+                        if u_it.lower().endswith(f"_{pin_suffix}"):
+                            matched_uname = u_it
+                            sub_url = it.get("subscription_url") or ""
+                            used_traffic = safe_int(it.get("used_traffic"))
+                            matched_group_ids = it.get("group_ids") if isinstance(it.get("group_ids"), list) else []
+                            break
+                    if matched_uname or len(users_l) < 100:
+                        break
+                    offset += 100
+        except Exception:
+            pass
+
+    db_total = int(user_data.get("traffic_total_bytes") or 0)
+    db_rem = user_data.get("traffic_remaining_bytes")
+    is_unlimited = db_total <= 0 or (db_rem is not None and int(db_rem) < 0)
+    rem_target = max(0, int(db_rem)) if (not is_unlimited and db_rem is not None) else traffic_total_bytes
+
+    if matched_uname:
+        if force_disable:
+            update_dict = {
+                "status": "disabled",
+                "note": panel_note,
+            }
+            update_payload = json.dumps(update_dict).encode("utf-8")
+            try:
+                req_up = urllib.request.Request(f"{p_url}/api/user/{urllib.parse.quote(matched_uname)}", data=update_payload, headers=headers, method="PUT")
+                with urllib.request.urlopen(req_up, timeout=8, context=INSECURE_SSL_CTX) as res_up:
+                    if res_up.status == 200:
+                        up_data = json.loads(res_up.read().decode("utf-8"))
+                        sub_url = up_data.get("subscription_url") or sub_url
+                        used_traffic = safe_int(up_data.get("used_traffic"), used_traffic)
+                        logging.info(f"[PasarGuard] Disabled unassigned user {matched_uname} on {panel.get('name')}")
+            except Exception as up_err:
+                logging.warning(f"[PasarGuard] Disable error for {matched_uname}: {up_err}")
+        else:
+            eff_limit = pqs.compute_panel_target_limit(used_traffic, rem_target, is_unlimited) if not is_unlimited else traffic_total_bytes
+            eff_active = bool(user_data.get("active", True)) and (is_unlimited or rem_target > 0)
+            update_dict = {
+                "data_limit": eff_limit,
+                "expire": expire_ts if expire_ts and expire_ts > 1000000000 else 0,
+                "status": "active" if eff_active else "disabled",
+                "note": panel_note
+            }
+            if not matched_group_ids:
+                repaired_gids = get_pasarguard_group_ids(panel, headers)
+                if repaired_gids:
+                    update_dict["group_ids"] = repaired_gids
+                    logging.info(f"[PasarGuard] Healing empty group_ids for {matched_uname} -> {repaired_gids}")
+            update_payload = json.dumps(update_dict).encode("utf-8")
+            try:
+                req_up = urllib.request.Request(f"{p_url}/api/user/{urllib.parse.quote(matched_uname)}", data=update_payload, headers=headers, method="PUT")
+                with urllib.request.urlopen(req_up, timeout=8, context=INSECURE_SSL_CTX) as res_up:
+                    if res_up.status == 200:
+                        up_data = json.loads(res_up.read().decode("utf-8"))
+                        sub_url = up_data.get("subscription_url") or sub_url
+                        used_traffic = safe_int(up_data.get("used_traffic"), used_traffic)
+                        record_panel_sync_anomaly(p_id, False)
+                        logging.info(f"[PasarGuard] Updated credits for {matched_uname}: limit={eff_limit}, expire={expire_ts}, active={eff_active}")
+            except urllib.error.HTTPError as up_http_err:
+                err_body = ""
+                try:
+                    err_body = up_http_err.read().decode("utf-8", errors="ignore")[:240]
+                except Exception:
+                    pass
+                logging.warning(f"[PasarGuard] Update HTTP {up_http_err.code} for {matched_uname}: {err_body}")
+                if up_http_err.code in (402, 403, 429) or any(k in err_body.lower() for k in ("traffic", "quota", "limit", "credit", "balance", "insufficient", "suspend")):
+                    record_panel_sync_anomaly(p_id, True, f"HTTP {up_http_err.code}: {err_body[:80]}")
+            except Exception as up_err:
+                logging.warning(f"[PasarGuard] Update error for {matched_uname}: {up_err}")
+        if not sub_url:
+            try:
+                req_d = urllib.request.Request(f"{p_url}/api/user/{urllib.parse.quote(matched_uname)}", headers=headers)
+                with urllib.request.urlopen(req_d, timeout=6, context=INSECURE_SSL_CTX) as res_d:
+                    if res_d.status == 200:
+                        d_data = json.loads(res_d.read().decode("utf-8"))
+                        sub_url = d_data.get("subscription_url") or sub_url
+            except Exception:
+                pass
+    else:
+        if force_disable or not allow_create:
+            logging.info(f"[PasarGuard] No existing user on {panel.get('name')} for PIN {pin}; skipping create (allow_create={allow_create}, force_disable={force_disable})")
+            return ("", "", 0)
+        eff_limit = pqs.compute_panel_target_limit(0, rem_target, is_unlimited) if not is_unlimited else traffic_total_bytes
+        eff_active = bool(user_data.get("active", True)) and (is_unlimited or rem_target > 0)
+        gids = get_pasarguard_group_ids(panel, headers)
+        create_uname = target_uname if (target_uname and not pqs.is_conflicting_pin_username(target_uname, pin)) else (f"u_{pin}" if pin else safe_name)
+        create_body = {
+            "username": create_uname,
+            "expire": expire_ts if expire_ts and expire_ts > 1000000000 else 0,
+            "data_limit": eff_limit,
+            "data_limit_reset_strategy": "no_reset",
+            "status": "active" if eff_active else "disabled",
+            "note": panel_note,
+            "proxy_settings": {
+                "vless": {"id": str(uuid.uuid4())},
+                "vmess": {"id": str(uuid.uuid4())},
+                "trojan": {"password": secrets.token_hex(16)},
+                "shadowsocks": {"password": secrets.token_hex(16), "method": "chacha20-ietf-poly1305"}
+            }
+        }
+        if gids:
+            create_body["group_ids"] = gids
+        create_payload = json.dumps(create_body).encode("utf-8")
+        try:
+            req_cr = urllib.request.Request(f"{p_url}/api/user", data=create_payload, headers=headers, method="POST")
+            with urllib.request.urlopen(req_cr, timeout=8, context=INSECURE_SSL_CTX) as res_cr:
+                if res_cr.status in [200, 201]:
+                    cr_data = json.loads(res_cr.read().decode("utf-8"))
+                    matched_uname = cr_data.get("username")
+                    sub_url = cr_data.get("subscription_url") or ""
+                    logging.info(f"[PasarGuard] Created user {matched_uname} on {panel.get('name')} with limit={eff_limit}, active={eff_active}")
+        except Exception as cr_err:
+            logging.warning(f"[PasarGuard] Create error for {create_uname} on {panel.get('name')}: {cr_err}")
+            # Idempotent recovery on 409 / already-exists: verify owner & bind cleanly
+            try:
+                req_rec = urllib.request.Request(f"{p_url}/api/user/{urllib.parse.quote(create_uname)}", headers=headers)
+                with urllib.request.urlopen(req_rec, timeout=6, context=INSECURE_SSL_CTX) as res_rec:
+                    if res_rec.status == 200:
+                        rec_data = json.loads(res_rec.read().decode("utf-8"))
+                        rec_note = str(rec_data.get("note") or "")
+                        if not pin or f"AsanVPN:{pin}" in rec_note or not pqs.is_conflicting_pin_username(rec_data.get("username") or "", pin):
+                            matched_uname = rec_data.get("username") or create_uname
+                            sub_url = rec_data.get("subscription_url") or ""
+                            used_traffic = safe_int(rec_data.get("used_traffic"))
+            except Exception:
+                pass
+
+    if sub_url and sub_url.startswith("/"):
+        sub_url = (sub_base or p_url) + sub_url
+
+    return (sub_url, matched_uname or safe_name, used_traffic)
+
+def normalize_goguard_service_ids(raw_services, default_ids: list = None) -> list:
+    """Normalizes GoGuard/SolidLayer service IDs into a non-empty list of positive integers."""
+    fallback = list(default_ids) if isinstance(default_ids, list) and default_ids else [1]
+    if not isinstance(raw_services, list):
+        return fallback
+    cleaned = []
+    for item in raw_services:
+        try:
+            sid = int(item)
+            if sid > 0 and sid not in cleaned:
+                cleaned.append(sid)
+        except Exception:
+            pass
+    return cleaned if cleaned else fallback
+
+
+def fetch_goguard_services(panel_url: str, api_key: str = "", auth_headers: dict = None, panel_type: str = "goguard") -> list:
+    """Fetches available service definitions (id, name) from a GoGuard or SolidLayer panel."""
+    if isinstance(auth_headers, dict) and auth_headers:
+        g_url = normalize_panel_url(panel_url)
+        headers = {**auth_headers}
+    else:
+        g_url, headers, _, _ = get_guard_panel_connection(
+            panel_url=panel_url,
+            api_key=api_key,
+            panel_type=panel_type,
+        )
+    req = urllib.request.Request(f"{g_url}/api/services?limit=100", headers=headers)
+    with urllib.request.urlopen(req, timeout=8, context=INSECURE_SSL_CTX) as res:
+        body = json.loads(res.read().decode("utf-8"))
+    items = body.get("items", []) if isinstance(body, dict) else []
+    services = []
+    for it in items:
+        try:
+            sid = int(it.get("id"))
+            sname = str(it.get("name") or f"Service #{sid}").strip()
+            services.append({"id": sid, "name": sname})
+        except Exception:
+            pass
+    return services
+
+
+def resolve_guard_panel_service_ids(panel: dict, user_data: dict = None) -> list:
+    """Resolves service IDs per panel type (SolidLayer defaults to [4] Full, GoGuard defaults to [1])."""
+    p_type = str((panel or {}).get("type") or "goguard").strip().lower()
+    raw_override = None
+    if isinstance(user_data, dict):
+        if p_type == "solidlayer":
+            raw_override = user_data.get("solidlayer_services")
+        else:
+            raw_override = user_data.get("goguard_services")
+    if isinstance(raw_override, list) and raw_override:
+        return normalize_goguard_service_ids(raw_override, default_ids=([4] if p_type == "solidlayer" else [1]))
+    panel_svcs = (panel or {}).get("goguardServices")
+    if isinstance(panel_svcs, list) and panel_svcs:
+        return normalize_goguard_service_ids(panel_svcs, default_ids=([4] if p_type == "solidlayer" else [1]))
+    if p_type == "solidlayer":
+        try:
+            g_url, g_headers, _, _ = get_guard_panel_connection(panel=panel)
+            live_svcs = fetch_goguard_services(g_url, auth_headers=g_headers, panel_type="solidlayer")
+            if live_svcs:
+                return [int(live_svcs[0]["id"])]
+        except Exception:
+            pass
+        return [4]
+    return [1]
+
+
+def sync_goguard_user(panel, user_data, safe_name, pin, traffic_total_bytes, expire_ts, allow_create: bool = False, force_disable: bool = False):
+    """
+    Syncs user to GoGuard or SolidLayer panel.
+    Checks subscriptions for matching pin in note or username.
+    Enforces regex (lowercase letters, numbers, underscore only; length 3-30).
+    Applies configured `services` (from user override or panel.goguardServices).
+    If exists: updates (or disables in-place when `force_disable=True`).
+    If not: POST /api/subscriptions ONLY when `allow_create=True`.
+    Returns (sub_url, matched_uname, used_traffic).
+    """
+    g_url, headers, sub_base, p_type = get_guard_panel_connection(panel=panel)
+    if not g_url:
+        return ("", "", 0)
+    target_services = resolve_guard_panel_service_ids(panel, user_data)
+    log_tag = "SolidLayer" if p_type == "solidlayer" else "GoGuard"
+
+    g_pid = panel.get("id") or ("panel_solidlayer_default" if p_type == "solidlayer" else "panel_goguard_default")
+    clean_g_name = resolve_panel_username(user_data, g_pid) or f"u_{pin}"
+    clean_g_name = re.sub(r'[^a-z0-9_]', '', clean_g_name.lower()).strip('_')
+    if len(clean_g_name) > 30:
+        if pin and clean_g_name.endswith(f"_{pin}"):
+            max_pref = max(1, 30 - len(pin) - 1)
+            pref = clean_g_name[:-len(pin) - 1][:max_pref].strip('_') or "u"
+            clean_g_name = f"{pref}_{pin}"
+        else:
+            clean_g_name = clean_g_name[:30]
+    if len(clean_g_name) < 3:
+        clean_g_name = f"u_{pin}" if pin else f"u_{clean_g_name}"
+    gg_note = build_panel_note(user_data) or (f"AsanVPN:{pin}" if pin else "")
+    tg_id_str = str(user_data.get("telegram_id") or "").strip()
+
+    matched_item = None
+    mapped_g_unames = set()
+    for map_key in ("remote_panel_mappings", "disabled_panel_mappings"):
+        m_dict = user_data.get(map_key) or {}
+        if isinstance(m_dict, dict) and isinstance(m_dict.get(g_pid), dict):
+            mu = str(m_dict[g_pid].get("username") or "").strip().lower()
+            if mu:
+                mapped_g_unames.add(mu)
+
+    try:
+        for it in fetch_goguard_raw_items(g_url, raise_on_error=True, auth_headers=headers):
+            u_it = (it.get("username") or "").lower()
+            n_it = str(it.get("note") or "").lower()
+            if pin and "asanvpn:" in n_it and f"asanvpn:{pin.lower()}" not in n_it:
+                continue
+            if (
+                (u_it and u_it in mapped_g_unames)
+                or (pin and (pin in n_it or re.search(rf"(?<!\d){re.escape(pin)}(?!\d)", u_it) or (len(pin) >= 6 and u_it.endswith(f"_{pin[-6:]}"))))
+                or (clean_g_name and clean_g_name == u_it)
+            ):
+                matched_item = it
+                break
+    except Exception as ge:
+        logging.warning(f"[{log_tag}] List error: {ge}")
+
+    sub_url = ""
+    used_traffic = 0
+    matched_uname = matched_item.get("username") if matched_item else clean_g_name
+
+    db_total = int(user_data.get("traffic_total_bytes") or 0)
+    db_rem = user_data.get("traffic_remaining_bytes")
+    is_unlimited = db_total <= 0 or (db_rem is not None and int(db_rem) < 0)
+    rem_target = max(0, int(db_rem)) if (not is_unlimited and db_rem is not None) else traffic_total_bytes
+    now_ts = int(time.time())
+    exp_int = int(expire_ts or 0)
+    is_expired_ts = bool(exp_int > 1000000000 and exp_int <= now_ts)
+    safe_limit_expire = exp_int if (exp_int > 1000000000 and not is_expired_ts) else 0
+
+    if matched_item:
+        sub_url = matched_item.get("subscription_link") or ""
+        if not sub_url and matched_item.get("access_key") and sub_base:
+            sub_url = f"{sub_base}/access/{matched_item['access_key']}"
+        used_traffic = safe_int(matched_item.get("total_usage"))
+        if force_disable:
+            try:
+                prev_enabled = pqs.parse_goguard_enabled(matched_item)
+                if prev_enabled:
+                    toggle_payload = json.dumps({"usernames": [matched_item["username"]]}).encode("utf-8")
+                    req_tog = urllib.request.Request(f"{g_url}/api/subscriptions/disable", data=toggle_payload, headers=headers, method="POST")
+                    with urllib.request.urlopen(req_tog, timeout=6, context=INSECURE_SSL_CTX):
+                        pass
+                cur_lim = safe_int(matched_item.get("limit_usage"))
+                cur_exp = safe_int(matched_item.get("limit_expire"))
+                put_payload = json.dumps({
+                    "usernames": [matched_item["username"]],
+                    "limit_usage": cur_lim,
+                    "limit_expire": cur_exp if cur_exp > now_ts else 0,
+                    "enabled": False,
+                    "services": matched_item.get("services") or target_services,
+                }).encode("utf-8")
+                req_put = urllib.request.Request(f"{g_url}/api/subscriptions", data=put_payload, headers=headers, method="PUT")
+                with urllib.request.urlopen(req_put, timeout=8, context=INSECURE_SSL_CTX):
+                    pass
+                logging.info(f"[{log_tag}] Disabled unassigned subscription for {matched_item['username']}")
+            except urllib.error.HTTPError as pe:
+                err_b = ""
+                try:
+                    err_b = pe.read().decode("utf-8", errors="ignore")[:200]
+                except Exception:
+                    pass
+                logging.warning(f"[{log_tag}] Disable error for {matched_item.get('username')}: {pe} {err_b}")
+            except Exception as pe:
+                logging.warning(f"[{log_tag}] Disable error for {matched_item.get('username')}: {pe}")
+        else:
+            eff_limit = pqs.compute_panel_target_limit(used_traffic, rem_target, is_unlimited) if not is_unlimited else traffic_total_bytes
+            eff_active = bool(user_data.get("active", True)) and (not is_expired_ts) and (is_unlimited or rem_target > 0)
+            put_body = {
+                "usernames": [matched_item["username"]],
+                "limit_usage": eff_limit,
+                "limit_expire": safe_limit_expire,
+                "enabled": eff_active,
+                "services": target_services,
+                "note": gg_note,
+            }
+            if tg_id_str:
+                put_body["telegram_id"] = tg_id_str
+            put_payload = json.dumps(put_body).encode("utf-8")
+            try:
+                req_put = urllib.request.Request(f"{g_url}/api/subscriptions", data=put_payload, headers=headers, method="PUT")
+                with urllib.request.urlopen(req_put, timeout=8, context=INSECURE_SSL_CTX) as res_put:
+                    if res_put.status == 200:
+                        logging.info(f"[{log_tag}] Updated subscription for {matched_item['username']}: limit={eff_limit}, expire={safe_limit_expire}, enabled={eff_active}, services={target_services}")
+                prev_enabled = pqs.parse_goguard_enabled(matched_item)
+                if prev_enabled != eff_active:
+                    toggle_ep = "enable" if eff_active else "disable"
+                    toggle_payload = json.dumps({"usernames": [matched_item["username"]]}).encode("utf-8")
+                    req_tog = urllib.request.Request(f"{g_url}/api/subscriptions/{toggle_ep}", data=toggle_payload, headers=headers, method="POST")
+                    with urllib.request.urlopen(req_tog, timeout=6, context=INSECURE_SSL_CTX):
+                        pass
+            except urllib.error.HTTPError as pe:
+                err_b = ""
+                try:
+                    err_b = pe.read().decode("utf-8", errors="ignore")[:200]
+                except Exception:
+                    pass
+                logging.warning(f"[{log_tag}] Put error: {pe} {err_b}")
+            except Exception as pe:
+                logging.warning(f"[{log_tag}] Put error: {pe}")
+    else:
+        if force_disable or not allow_create:
+            logging.info(f"[{log_tag}] No existing subscription on {panel.get('name')} for PIN {pin}; skipping create (allow_create={allow_create}, force_disable={force_disable})")
+            return ("", "", 0)
+        eff_limit = pqs.compute_panel_target_limit(0, rem_target, is_unlimited) if not is_unlimited else traffic_total_bytes
+        eff_active = bool(user_data.get("active", True)) and (not is_expired_ts) and (is_unlimited or rem_target > 0)
+        g_cand = clean_g_name
+        post_body = {
+            "username": g_cand,
+            "limit_usage": eff_limit,
+            "limit_expire": safe_limit_expire,
+            "services": target_services,
+            "note": gg_note
+        }
+        if tg_id_str:
+            post_body["telegram_id"] = tg_id_str
+        post_payload = json.dumps(post_body).encode("utf-8")
+        try:
+            req_post = urllib.request.Request(f"{g_url}/api/subscriptions", data=post_payload, headers=headers, method="POST")
+            with urllib.request.urlopen(req_post, timeout=8, context=INSECURE_SSL_CTX) as res_post:
+                if res_post.status in [200, 201]:
+                    cr_data = json.loads(res_post.read().decode("utf-8"))
+                    item_cr = cr_data[0] if (isinstance(cr_data, list) and cr_data) else (cr_data if isinstance(cr_data, dict) else {})
+                    sub_url = item_cr.get("subscription_link") or ""
+                    if not sub_url and item_cr.get("access_key") and sub_base:
+                        sub_url = f"{sub_base}/access/{item_cr['access_key']}"
+                    matched_uname = item_cr.get("username") or g_cand
+                    logging.info(f"[{log_tag}] Created subscription for {matched_uname}: limit={eff_limit}, expire={safe_limit_expire}, enabled={eff_active}, services={target_services}")
+                    if not eff_active and matched_uname:
+                        try:
+                            dis_payload = json.dumps({"usernames": [matched_uname]}).encode("utf-8")
+                            req_dis = urllib.request.Request(f"{g_url}/api/subscriptions/disable", data=dis_payload, headers=headers, method="POST")
+                            with urllib.request.urlopen(req_dis, timeout=6, context=INSECURE_SSL_CTX):
+                                pass
+                        except Exception:
+                            pass
+        except urllib.error.HTTPError as pe:
+            err_b = ""
+            try:
+                err_b = pe.read().decode("utf-8", errors="ignore")[:200]
+            except Exception:
+                pass
+            logging.warning(f"[{log_tag}] Post error for {g_cand}: {pe} {err_b}")
+            # Idempotent recovery on conflict/already-exists
+            try:
+                for it_rec in fetch_goguard_raw_items(g_url, auth_headers=headers):
+                    ur_l = str(it_rec.get("username") or "").lower()
+                    nr_l = str(it_rec.get("note") or "").lower()
+                    if ur_l == g_cand.lower() and (not pin or f"asanvpn:{pin}" in nr_l or not pqs.is_conflicting_pin_username(ur_l, pin)):
+                        matched_uname = it_rec.get("username") or g_cand
+                        sub_url = it_rec.get("subscription_link") or ""
+                        if not sub_url and it_rec.get("access_key") and sub_base:
+                            sub_url = f"{sub_base}/access/{it_rec['access_key']}"
+                        used_traffic = safe_int(it_rec.get("total_usage"))
+                        break
+            except Exception:
+                pass
+
+    if sub_url and sub_url.startswith("/") and sub_base:
+        sub_url = sub_base + sub_url
+
+    return (sub_url, matched_uname, used_traffic)
+
+def get_vip_panel_ids(panels: list) -> list:
+    """Returns panel IDs explicitly enabled for VIP subscriptions in the dashboard."""
+    if not isinstance(panels, list):
+        return []
+    return [p["id"] for p in panels if p.get("id") and p.get("vipEnabled") is True]
+
+
+def get_unlimited_panel_ids(panels: list) -> list:
+    """Returns panel IDs explicitly enabled for Unlimited subscriptions in the dashboard."""
+    if not isinstance(panels, list):
+        return []
+    return [p["id"] for p in panels if p.get("id") and p.get("unlimitedEnabled") is True]
+
+
+def get_normal_panel_ids(panels: list) -> list:
+    """Returns panel IDs enabled for Normal subscriptions in the dashboard (defaults to True if unset)."""
+    if not isinstance(panels, list):
+        return []
+    return [
+        p["id"] for p in panels
+        if p.get("id") and p.get("normalEnabled", True) is not False and p.get("autoSync") is not False
+    ]
+
+
+def _normalize_subscription_tier(user_data: dict) -> str:
+    if not isinstance(user_data, dict):
+        return "normal"
+    raw = str(user_data.get("subscription_tier") or user_data.get("tier") or "").strip().lower()
+    if raw in ("vip", "unlimited"):
+        return raw
+    if "traffic_total_bytes" in user_data:
+        try:
+            tot = int(user_data.get("traffic_total_bytes") or 0)
+            rem = user_data.get("traffic_remaining_bytes")
+            rem_i = int(rem) if rem is not None else -1
+            if tot <= 0 and rem_i < 0:
+                return "unlimited"
+        except Exception:
+            pass
+    return "normal"
+
+
+def get_effective_panel_ids_for_user(user_data: dict, panels: list) -> list:
+    """
+    Resolves the effective upstream panel IDs for a user:
+    - If `custom_panel_override` is True, strictly preserves the admin's explicitly chosen `panel_ids`
+      (filtered only to panels that still exist in `panels`), even across syncs and logins.
+    - Otherwise resolves by subscription_tier:
+      - 'vip': panels marked `vipEnabled` in dashboard (fallback to autoSync panels if none marked yet).
+      - 'unlimited': panels marked `unlimitedEnabled` in dashboard (never includes `panel_goguard_default`).
+      - 'normal': panels marked `normalEnabled` (default True) and active in dashboard.
+    """
+    if not isinstance(panels, list):
+        panels = []
+    valid_ids = {p["id"] for p in panels if p.get("id")}
+    tier = _normalize_subscription_tier(user_data)
+    if user_data.get("custom_panel_override") is True and isinstance(user_data.get("panel_ids"), list):
+        resolved = [pid for pid in dict.fromkeys(user_data["panel_ids"]) if pid in valid_ids]
+        return [pid for pid in resolved if pid != "panel_goguard_default"] if tier == "unlimited" else resolved
+
+    if tier == "vip":
+        vip_ids = get_vip_panel_ids(panels)
+        if vip_ids:
+            return vip_ids
+        return [p["id"] for p in panels if p.get("id") and p.get("autoSync") is not False]
+    if tier == "unlimited":
+        unl_ids = [pid for pid in get_unlimited_panel_ids(panels) if pid != "panel_goguard_default"]
+        if unl_ids:
+            return unl_ids
+        normal_ids = [pid for pid in get_normal_panel_ids(panels) if pid != "panel_goguard_default"]
+        if normal_ids:
+            return normal_ids
+        return [p["id"] for p in panels if p.get("id") and p.get("autoSync") is not False and p["id"] != "panel_goguard_default"]
+
+    normal_ids = get_normal_panel_ids(panels)
+    if normal_ids:
+        return normal_ids
+    existing_ids = user_data.get("panel_ids")
+    if isinstance(existing_ids, list) and len(existing_ids) > 0:
+        return [pid for pid in dict.fromkeys(existing_ids) if pid in valid_ids]
+    return [p["id"] for p in panels if p.get("id") and p.get("autoSync") is not False]
+
+
+def get_3xui_used_bytes_for_user(user_data: dict, primary_email: str = None) -> int:
+    """Reads actual cumulative up+down bytes from /etc/x-ui/x-ui.db for a single user."""
+    xui_db_path = XUI_DB_PATH
+    if not os.path.exists(xui_db_path):
+        return 0
+    pin = str(user_data.get("pin") or "").strip()
+    candidates = []
+    if primary_email:
+        candidates.append(primary_email.strip().lower())
+    mp = (user_data.get("remote_panel_mappings") or {}).get("panel_3xui_default") or {}
+    if isinstance(mp, dict) and mp.get("username"):
+        mp_u = str(mp["username"]).strip().lower()
+        if not pqs.is_conflicting_pin_username(mp_u, pin):
+            candidates.append(mp_u)
+    try:
+        with sqlite3.connect(xui_db_path, timeout=5) as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT email, up, down FROM client_traffics")
+            best = 0
+            for em, up, down in cur.fetchall():
+                em_l = str(em or "").strip().lower()
+                if not em_l:
+                    continue
+                if em_l in candidates or (pin and re.search(rf"(?<!\d){re.escape(pin)}(?!\d)", em_l)):
+                    best = max(best, safe_int(up) + safe_int(down))
+            return best
+    except Exception:
+        return 0
+
+
+def sync_user_to_panels(user_data, target_panel_ids=None, allow_create: bool = False):
+    """
+    Synchronizes user across assigned panels:
+    - AppleMarket / PasarGuard
+    - GoGuard Core
+    - 3X-UI
+    Enforces identical remaining traffic and expires_at on all assigned panels,
+    disables exhausted accounts (never sets 0/unlimited), creates missing accounts ONLY when `allow_create=True`
+    (brand-new user creation), disables unassigned panels in-place without deleting them,
+    and updates panel_usage_snapshots + cached_nodes.
+    """
+    if isinstance(user_data, str):
+        try:
+            user_data = json.loads(user_data)
+        except Exception:
+            return user_data
+    if not isinstance(user_data, dict):
+        return user_data
+
+    pin = str(user_data.get("pin", "")).strip()
+    safe_name = resolve_panel_username(user_data, "") or (f"u_{pin}" if pin else "user")
+
+    mappings = user_data.get("remote_panel_mappings")
+    if not isinstance(mappings, dict):
+        mappings = {}
+    disabled_maps = user_data.get("disabled_panel_mappings")
+    if not isinstance(disabled_maps, dict):
+        disabled_maps = {}
+
+    panels_json = db.get("__CONFIG_PANELS__")
+    panels = json.loads(panels_json) if panels_json else list(DEFAULT_INITIAL_PANELS)
+
+    user_panel_ids = get_effective_panel_ids_for_user(user_data, panels)
+    user_data["panel_ids"] = user_panel_ids
+
+    total_bytes = int(user_data.get("traffic_total_bytes") or 0)
+    rem_raw = user_data.get("traffic_remaining_bytes")
+    has_explicit_rem = total_bytes > 0 and rem_raw is not None and int(rem_raw) >= 0
+    explicit_rem = int(rem_raw) if has_explicit_rem else None
+    if has_explicit_rem and explicit_rem == 0:
+        user_data["active"] = False
+
+    expire_ts = pqs.parse_epoch_seconds(user_data.get("expires_at"))
+    if expire_ts and expire_ts < 1000000000:
+        expire_ts = 0
+
+    snapshots = user_data.get("panel_usage_snapshots")
+    if not isinstance(snapshots, dict):
+        snapshots = {}
+
+    prev_nodes_by_pid = {}
+    for old_n in (user_data.get("cached_nodes") or []):
+        opid = old_n.get("panel_id")
+        if opid:
+            prev_nodes_by_pid.setdefault(opid, []).append(old_n)
+
+    assigned_sub_urls = []
+    max_used_traffic = 0
+    all_cached_nodes = []
+
+    panel_prio_map = {p["id"]: int(p.get("priority", 1)) for p in panels if p.get("id")}
+    panel_name_map = {p["id"]: p.get("name", "") for p in panels if p.get("id")}
+
+    user_tier = _normalize_subscription_tier(user_data)
+    for p in panels:
+        p_id = p.get("id")
+        p_type = p.get("type")
+        p_name = p.get("name")
+        p_priority = panel_prio_map.get(p_id, 1)
+        force_sync_goguard = (
+            user_tier != "unlimited"
+            and p_id == "panel_goguard_default"
+            and p.get("autoSync") is not False
+        )
+
+        if p_id in user_panel_ids or force_sync_goguard:
+            if target_panel_ids is not None and p_id not in target_panel_ids and p_id in mappings:
+                sub_url = str(mappings[p_id].get("subUrl") or "")
+                matched_u = str(mappings[p_id].get("username") or safe_name)
+                used_tr = safe_int((snapshots.get(p_id) or {}).get("used"))
+            else:
+                sub_url = ""
+                matched_u = safe_name
+                used_tr = 0
+
+                if p_type == "pasarguard":
+                    sub_url, matched_u, used_tr = sync_pasarguard_user(p, user_data, safe_name, pin, total_bytes, expire_ts or None, allow_create=allow_create, force_disable=False)
+                elif p_type in ("goguard", "guard", "solidlayer"):
+                    sub_url, matched_u, used_tr = sync_goguard_user(p, user_data, safe_name, pin, total_bytes, expire_ts or None, allow_create=allow_create, force_disable=False)
+                elif p_type == "3xui":
+                    xui_sub_id, xui_email = sync_3xui_sqlite(user_data, allow_create=allow_create, force_disable=False)
+                    used_tr = get_3xui_used_bytes_for_user(user_data, primary_email=xui_email)
+                    if xui_sub_id:
+                        sub_tpl = str(p.get("subBaseUrl") or "https://85.202.207.115:2016/xx11fs28c0ea3gr5/{subId}")
+                        sub_url = sub_tpl.replace("{subId}", xui_sub_id) if "{subId}" in sub_tpl else f"{sub_tpl.rstrip('/')}/{xui_sub_id}"
+                        matched_u = xui_email or safe_name
+
+                if p_id in disabled_maps:
+                    del disabled_maps[p_id]
+
+                eff_lim = (
+                    pqs.compute_panel_target_limit(used_tr, explicit_rem, False)
+                    if has_explicit_rem
+                    else (total_bytes if total_bytes > 0 else 0)
+                )
+                snapshots[p_id] = {
+                    "used": max(0, int(used_tr or 0)),
+                    "limit": eff_lim,
+                    "expire": expire_ts,
+                }
+
+            if used_tr > max_used_traffic:
+                max_used_traffic = used_tr
+
+            p_nodes_added = 0
+            if sub_url:
+                assigned_sub_urls.append(sub_url)
+                mappings[p_id] = {
+                    "username": matched_u,
+                    "subUrl": sub_url,
+                    "panelType": p_type
+                }
+                try:
+                    s_data = fetch_subscription_data(sub_url, timeout=6)
+                    for r_line in s_data.get("nodes_raw", []):
+                        node_obj = parse_raw_proxy_link(r_line, panel_id=p_id, panel_name=p_name, priority=p_priority)
+                        if node_obj:
+                            all_cached_nodes.append(node_obj)
+                            p_nodes_added += 1
+                except Exception as fe:
+                    logging.warning(f"Error fetching subscription nodes for {p_id}: {fe}")
+            if p_type == "3xui" and p_nodes_added == 0:
+                live_3xui = get_live_3xui_nodes_for_user(user_data)
+                for n in live_3xui:
+                    n["panel_id"] = p_id
+                    n["panel_name"] = p_name
+                    n["panel_priority"] = p_priority
+                    all_cached_nodes.append(n)
+                    p_nodes_added += 1
+            if p_nodes_added == 0 and target_panel_ids is not None and p_id not in target_panel_ids and prev_nodes_by_pid.get(p_id):
+                for prev_n in prev_nodes_by_pid[p_id]:
+                    kept = dict(prev_n)
+                    kept["panel_id"] = p_id
+                    kept["panel_name"] = p_name
+                    kept["panel_priority"] = p_priority
+                    all_cached_nodes.append(kept)
+        else:
+            should_disable = (p_id in mappings) or (target_panel_ids is None and p_id not in disabled_maps)
+            if should_disable:
+                d_sub = ""
+                d_uname = ""
+                try:
+                    if p_type == "pasarguard":
+                        d_sub, d_uname, _ = sync_pasarguard_user(p, user_data, safe_name, pin, total_bytes, expire_ts or None, allow_create=False, force_disable=True)
+                    elif p_type in ("goguard", "guard", "solidlayer"):
+                        d_sub, d_uname, _ = sync_goguard_user(p, user_data, safe_name, pin, total_bytes, expire_ts or None, allow_create=False, force_disable=True)
+                    elif p_type == "3xui":
+                        d_sub_id, d_uname = sync_3xui_sqlite(user_data, allow_create=False, force_disable=True)
+                        if d_sub_id:
+                            d_sub = f"https://85.202.207.115:2016/xx11fs28c0ea3gr5/{d_sub_id}"
+                except Exception as dis_e:
+                    logging.warning(f"[UnassignDisable] Error disabling {p_id} for {pin}: {dis_e}")
+                prev_mp = mappings.get(p_id) if isinstance(mappings.get(p_id), dict) else {}
+                rec_u = str(d_uname or prev_mp.get("username") or "").strip()
+                rec_sub = str(d_sub or prev_mp.get("subUrl") or "").strip()
+                if rec_u:
+                    disabled_maps[p_id] = {
+                        "username": rec_u,
+                        "subUrl": rec_sub,
+                        "panelType": p_type,
+                        "disabled_at": int(time.time()),
+                    }
+                else:
+                    disabled_maps[p_id] = {
+                        "username": "",
+                        "none_found": True,
+                        "disabled_at": int(time.time()),
+                    }
+            if p_id in mappings:
+                del mappings[p_id]
+            if p_id in snapshots:
+                del snapshots[p_id]
+
+    if total_bytes > 0:
+        calc_rem = explicit_rem if has_explicit_rem else max(0, total_bytes - max_used_traffic)
+        user_data["traffic_remaining_bytes"] = calc_rem
+        if calc_rem == 0:
+            user_data["active"] = False
+    else:
+        user_data["traffic_remaining_bytes"] = -1
+
+    user_data["panel_usage_snapshots"] = snapshots
+    user_data["upstream_sub_urls"] = assigned_sub_urls
+    user_data["upstream_sub_url"] = "\n".join(assigned_sub_urls)
+    user_data["remote_panel_mappings"] = mappings
+    user_data["disabled_panel_mappings"] = disabled_maps
+    all_cached_nodes.sort(key=lambda n: int(n.get("panel_priority", 99)))
+    user_data["cached_nodes"] = all_cached_nodes
+
+    return user_data
+
+def delete_user_from_panels(pin: str, user_data: dict = None):
+    """Deletes ALL matching shadow/mapped accounts for `pin` from PasarGuard, GoGuard (all pages), and 3X-UI."""
+    panels_json = db.get("__CONFIG_PANELS__")
+    panels = json.loads(panels_json) if panels_json else list(DEFAULT_INITIAL_PANELS)
+    mappings = user_data.get("remote_panel_mappings", {}) if user_data else {}
+    disabled_mappings = user_data.get("disabled_panel_mappings", {}) if user_data else {}
+    pin_suffix = pin[-6:] if len(pin) >= 6 else pin
+    pin_re = re.compile(rf"(?<!\d){re.escape(pin)}(?!\d)")
+
+    def _matches_pin_account(uname_s: str, note_s: str, mapped_u: str = "") -> bool:
+        u = str(uname_s or "").strip()
+        ul = u.lower()
+        nl = str(note_s or "").strip().lower()
+        if mapped_u and ul == mapped_u.lower() and not pqs.is_conflicting_pin_username(u, pin):
+            return True
+        if pin and (f"asanvpn:{pin.lower()}" in nl or pin_re.search(nl) or pin_re.search(ul)):
+            return not pqs.is_conflicting_pin_username(u, pin)
+        if pin_suffix and len(pin_suffix) == 6 and ul.endswith(f"_{pin_suffix}"):
+            return not pqs.is_conflicting_pin_username(u, pin)
+        return ul == f"user_{pin}".lower()
+
+    for p in panels:
+        p_id = p.get("id")
+        p_type = p.get("type")
+        mapped_u = ""
+        for m_src in (mappings, disabled_mappings):
+            if isinstance(m_src, dict) and isinstance(m_src.get(p_id), dict):
+                cand_mu = str(m_src[p_id].get("username") or "").strip()
+                if cand_mu:
+                    mapped_u = cand_mu
+                    break
+
+        if p_type == "pasarguard":
+            try:
+                p_url = (p.get("url") or "").rstrip("/")
+                pg_headers = get_pasarguard_auth_headers(p)
+                if pg_headers:
+                    del_targets = set()
+                    if mapped_u and not pqs.is_conflicting_pin_username(mapped_u, pin):
+                        del_targets.add(mapped_u)
+                    del_targets.add(f"user_{pin}")
+                    for ru in fetch_pasarguard_remote_users(p):
+                        ru_name = str(ru.get("username") or "").strip()
+                        if ru_name and _matches_pin_account(ru_name, ru.get("note") or "", mapped_u):
+                            del_targets.add(ru_name)
+                    for uname in del_targets:
+                        try:
+                            del_req = urllib.request.Request(f"{p_url}/api/user/{urllib.parse.quote(uname)}", headers=pg_headers, method="DELETE")
+                            with urllib.request.urlopen(del_req, timeout=6, context=INSECURE_SSL_CTX) as _:
+                                logging.info(f"[{p.get('name')}] Deleted remote user {uname}")
+                        except Exception:
+                            pass
+            except Exception as e:
+                logging.warning(f"Error deleting user from PasarGuard {p.get('name')}: {e}")
+        elif is_guard_protocol_type(p_type):
+            try:
+                g_url, g_headers, _, _ = get_guard_panel_connection(panel=p)
+                raw_items = fetch_goguard_raw_items(g_url, auth_headers=g_headers)
+                existing_gg_names = {
+                    str(it.get("username") or "").strip().lower(): str(it.get("username") or "").strip()
+                    for it in raw_items if it.get("username")
+                }
+                del_targets = set()
+                if mapped_u and mapped_u.lower() in existing_gg_names and not pqs.is_conflicting_pin_username(mapped_u, pin):
+                    del_targets.add(existing_gg_names[mapped_u.lower()])
+                if f"user_{pin}".lower() in existing_gg_names:
+                    del_targets.add(existing_gg_names[f"user_{pin}".lower()])
+                for it in raw_items:
+                    it_u = str(it.get("username") or "").strip()
+                    if it_u and _matches_pin_account(it_u, it.get("note") or "", mapped_u):
+                        del_targets.add(it_u)
+                if del_targets:
+                    for del_chunk in _chunk_list(sorted(del_targets), 10):
+                        del_payload = json.dumps({"usernames": del_chunk}).encode("utf-8")
+                        req_del = urllib.request.Request(
+                            f"{g_url}/api/subscriptions",
+                            data=del_payload,
+                            headers=g_headers,
+                            method="DELETE",
+                        )
+                        with urllib.request.urlopen(req_del, timeout=8, context=INSECURE_SSL_CTX) as _:
+                            logging.info(f"[{p.get('name')}] Deleted subscriptions for PIN {pin}: {del_chunk}")
+            except Exception as ge:
+                logging.warning(f"Error deleting user from {p.get('name')}: {ge}")
+
+    try:
+        xui_db_path = XUI_DB_PATH
+        if os.path.exists(xui_db_path):
+            xui_deleted = False
+            with sqlite3.connect(xui_db_path, timeout=5) as conn:
+                cur = conn.cursor()
+                pin_suffix = pin[-6:] if len(pin) >= 6 else pin
+                # Strict identification: only match emails that unambiguously belong to THIS PIN
+                candidate_del_emails = [f"user_{pin}", f"tg_{pin}"]
+                for m_src in (mappings, disabled_mappings):
+                    if isinstance(m_src, dict) and "panel_3xui_default" in m_src and isinstance(m_src["panel_3xui_default"], dict):
+                        m_uname = str(m_src["panel_3xui_default"].get("username", "")).strip()
+                        if m_uname and (not re.search(r'_(\d{6})$', m_uname) or m_uname.endswith(f"_{pin_suffix}")):
+                            candidate_del_emails.append(m_uname)
+
+                del_ids = set()
+                del_emails = set()
+                for c_email in candidate_del_emails:
+                    cur.execute("SELECT id, email FROM clients WHERE email = ?", (c_email,))
+                    for d_id, em in cur.fetchall():
+                        del_ids.add(d_id)
+                        del_emails.add(em)
+
+                # Also search by pin suffix if unique and matches _pin_suffix
+                if len(pin_suffix) == 6:
+                    cur.execute("SELECT id, email FROM clients WHERE email LIKE ?", (f"%_{pin_suffix}",))
+                    for d_id, em in cur.fetchall():
+                        if em.endswith(f"_{pin_suffix}"):
+                            del_ids.add(d_id)
+                            del_emails.add(em)
+
+                for d_id in del_ids:
+                    cur.execute("DELETE FROM client_inbounds WHERE client_id = ?", (d_id,))
+                    cur.execute("DELETE FROM clients WHERE id = ?", (d_id,))
+                for em in del_emails:
+                    cur.execute("DELETE FROM client_traffics WHERE email = ?", (em,))
+
+                cur.execute("SELECT id, settings FROM inbounds")
+                for inb_id, raw_s in cur.fetchall():
+                    if not raw_s: continue
+                    s = json.loads(raw_s)
+                    clients = s.get("clients", [])
+                    new_clients = [c for c in clients if c.get("email") not in del_emails and not (len(pin_suffix) == 6 and c.get("email", "").endswith(f"_{pin_suffix}"))]
+                    if len(new_clients) != len(clients):
+                        s["clients"] = new_clients
+                        cur.execute("UPDATE inbounds SET settings = ? WHERE id = ?", (json.dumps(s, ensure_ascii=False), inb_id))
+                        xui_deleted = True
+                conn.commit()
+                logging.info(f"[3X-UI] Deleted user clients for PIN {pin}: {del_emails}")
+            if xui_deleted:
+                _schedule_xui_reload()
+    except Exception as e:
+        logging.warning(f"Error deleting user from 3X-UI: {e}")
 
 # ==========================================
 # DATABASE (SQLite with WAL Mode)
@@ -408,8 +2932,46 @@ class Database:
                 if isinstance(data, str):
                     data = json.loads(data)
                 if isinstance(data, dict):
-                    if "pin" not in data:
-                        data["pin"] = key
+                    # Explicit ultra-compact user summary without node cache arrays or multiline upstream URLs
+                    users.append({
+                        "pin": str(data.get("pin") or key),
+                        "name": str(data.get("name") or ""),
+                        "active": bool(data.get("active", True)),
+                        "created_at": data.get("created_at"),
+                        "expires_at": data.get("expires_at"),
+                        "traffic_total_bytes": data.get("traffic_total_bytes", 0) or 0,
+                        "traffic_remaining_bytes": data.get("traffic_remaining_bytes") if data.get("traffic_remaining_bytes") is not None else (-1 if not data.get("traffic_total_bytes") else data.get("traffic_total_bytes")),
+                        "panel_ids": data.get("panel_ids") or ([] if not data.get("panel_id") else [data.get("panel_id")]),
+                        "panel_type": data.get("panel_type") or "multi",
+                        "max_devices": data.get("max_devices", 1),
+                        "devices": data.get("devices") or ([] if not data.get("device_id") else [data.get("device_id")]),
+                        "device_id": data.get("device_id"),
+                        "bound_at": data.get("bound_at"),
+                        "comment": data.get("comment") or "",
+                        "telegram_id": data.get("telegram_id"),
+                        "subscription_tier": str(data.get("subscription_tier") or "normal").lower(),
+                        "custom_panel_override": bool(data.get("custom_panel_override", False))
+                    })
+            except Exception:
+                pass
+        return users
+
+    def get_all_full_users(self):
+        """Returns complete raw user records with all upstream URLs and settings for background sync."""
+        with self._lock:
+            cur = self.conn.cursor()
+            cur.execute("SELECT key, value FROM kv_store")
+            rows = cur.fetchall()
+        users = []
+        for key, val in rows:
+            if key.startswith("__") or key == "apk_meta":
+                continue
+            try:
+                data = json.loads(val)
+                if isinstance(data, str):
+                    data = json.loads(data)
+                if isinstance(data, dict):
+                    data["pin"] = str(data.get("pin") or key)
                     users.append(data)
             except Exception:
                 pass
@@ -428,6 +2990,17 @@ class Database:
                 res[key] = val
         return res
 
+    def dump_to_backup_file(self):
+        """Atomically dumps the entire database key-value store to BACKUP_PATH (data.json)."""
+        try:
+            all_kv = self.get_all_kv()
+            tmp_path = BACKUP_PATH + ".tmp"
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(all_kv, f, ensure_ascii=False, indent=2)
+            os.replace(tmp_path, BACKUP_PATH)
+        except Exception as e:
+            logging.error(f"[Database] Failed to dump backup to {BACKUP_PATH}: {e}")
+
     def import_from_dict(self, data_dict):
         with self._lock, self.conn:
             for k, v in data_dict.items():
@@ -437,6 +3010,7 @@ class Database:
                     VALUES (?, ?, ?)
                     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
                 """, (k, val_str, int(time.time())))
+        self.dump_to_backup_file()
 
 db = Database()
 
@@ -453,101 +3027,1005 @@ if not db.get("__ADMIN_CUSTOM_PASSWORD__") and os.path.exists(BACKUP_PATH):
 if not db.get("__ADMIN_CUSTOM_PASSWORD__"):
     db.put("__ADMIN_CUSTOM_PASSWORD__", ADMIN_PASSWORD)
 
+# Ensure panels configuration is seeded
+if not db.get("__CONFIG_PANELS__"):
+    db.put("__CONFIG_PANELS__", json.dumps(DEFAULT_INITIAL_PANELS, ensure_ascii=False))
+
 # ==========================================
 # BACKGROUND TRAFFIC & NODE SYNC ENGINE
 # ==========================================
-def run_traffic_sync_cycle():
-    """
-    Background worker cycle:
-    1. Reads 3X-UI local SQLite client_traffics.
-    2. Fetches active user subscription headers.
-    3. Sums total traffic consumption and recalculates remaining bytes.
-    4. Updates cached_nodes so mobile app connects in < 2ms without blocking.
-    """
-    try:
-        users = db.get_all_users()
-        active_users = [u for u in users if u.get("active", True) and u.get("pin")]
-        if not active_users:
-            return
+SYNC_CYCLE_LOCK = threading.RLock()
 
-        # 1. Map 3X-UI usage from local SQLite
-        xui_usage = {}
-        xui_db_path = "/etc/x-ui/x-ui.db"
-        if os.path.exists(xui_db_path):
+
+def fetch_all_panel_user_maps(panels: list) -> tuple:
+    """
+    Fetches normalized `{lower_username: stat_dict}` per configured panel once per sync cycle.
+    Returns `(panel_maps, panel_fetch_ok, goguard_remote_services, goguard_sub_map)`.
+    """
+    panel_maps = {}
+    panel_fetch_ok = {}
+    goguard_remote_services = {}
+    goguard_sub_map = {}
+
+    for p in panels:
+        pid = p.get("id")
+        ptype = str(p.get("type") or "").lower()
+        if not pid:
+            continue
+
+        if ptype == "3xui":
+            x_map = {}
+            xui_db_path = "/etc/x-ui/x-ui.db"
+            if not os.path.exists(xui_db_path):
+                panel_maps[pid] = {}
+                panel_fetch_ok[pid] = False
+                continue
             try:
                 with sqlite3.connect(xui_db_path, timeout=5) as conn:
                     cur = conn.cursor()
-                    cur.execute("SELECT email, up, down, total FROM client_traffics")
-                    for email, up, down, total in cur.fetchall():
-                        if email:
-                            xui_usage[email.lower()] = (up or 0) + (down or 0)
-            except Exception as e:
-                logging.warning(f"[BackgroundSync] Failed reading 3X-UI client_traffics: {e}")
+                    cur.execute("SELECT email, up, down, total, expiry_time, enable FROM client_traffics")
+                    for email, up, down, total, expiry_time, enable in cur.fetchall():
+                        em = str(email or "").strip()
+                        if not em:
+                            continue
+                        em_l = em.lower()
+                        x_map[em_l] = {
+                            "exists": True,
+                            "username": em,
+                            "used": safe_int(up) + safe_int(down),
+                            "limit": max(0, safe_int(total)),
+                            "expire": pqs.parse_epoch_seconds(expiry_time),
+                            "enabled": bool(enable),
+                            "note": "",
+                            "sub_url": "",
+                        }
+                    cur.execute("SELECT email, sub_id FROM clients")
+                    for email, sub_id in cur.fetchall():
+                        em_l = str(email or "").strip().lower()
+                        if em_l in x_map and sub_id:
+                            x_map[em_l]["sub_url"] = f"https://85.202.207.115:2016/xx11fs28c0ea3gr5/{sub_id}"
+                panel_maps[pid] = x_map
+                panel_fetch_ok[pid] = True
+            except Exception as xe:
+                logging.warning(f"[BackgroundSync] Failed reading 3X-UI panel map: {xe}")
+                panel_maps[pid] = {}
+                panel_fetch_ok[pid] = False
 
-        # 2. Process each active user
-        for u in active_users:
-            pin = u.get("pin")
-            sub_urls = u.get("upstream_sub_urls") or []
-            if not sub_urls and u.get("upstream_sub_url"):
-                sub_urls = [s.strip() for s in u["upstream_sub_url"].splitlines() if s.strip()]
-
-            total_limit = int(u.get("traffic_total_bytes", 0) or 0)
-            max_used = 0
-            new_nodes = []
-
-            # Check 3X-UI usage
-            name = (u.get("name") or "").lower()
-            clean_name = re.sub(r'[^a-zA-Z0-9_]', '', name.replace('@', ''))
-            for ident, used in xui_usage.items():
-                if (pin and pin in ident) or (clean_name and clean_name in ident):
-                    max_used = max(max_used, used)
-
-            # Query up to 3 subscription URLs
-            for s_url in sub_urls[:4]:
-                if not s_url or not s_url.startswith("http"):
+        elif ptype == "pasarguard":
+            try:
+                pg_map = {}
+                p_url = (p.get("url") or "").rstrip("/")
+                sub_base = (p.get("subBaseUrl") or p_url).rstrip("/")
+                auth_headers = get_pasarguard_auth_headers(p)
+                if not auth_headers or not p_url:
+                    panel_maps[pid] = {}
+                    panel_fetch_ok[pid] = False
                     continue
-                sub_data = fetch_subscription_data(s_url, timeout=6)
-                if sub_data["user_info"]:
-                    ui = sub_data["user_info"]
-                    used_sub = (ui.get("upload", 0) + ui.get("download", 0))
-                    max_used = max(max_used, used_sub)
-                    if ui.get("total", 0) > total_limit:
-                        total_limit = ui["total"]
-                # Parse raw nodes
-                for r_line in sub_data["nodes_raw"]:
-                    node_obj = parse_raw_proxy_link(r_line)
-                    if node_obj and len(new_nodes) < 25:
-                        new_nodes.append(node_obj)
+                offset = 0
+                while offset < 1000:
+                    req_pg = urllib.request.Request(f"{p_url}/api/users?offset={offset}&limit=100", headers=auth_headers)
+                    with urllib.request.urlopen(req_pg, timeout=8, context=INSECURE_SSL_CTX) as res_pg:
+                        if res_pg.status != 200:
+                            raise RuntimeError(f"HTTP {res_pg.status}")
+                        users_l = json.loads(res_pg.read().decode("utf-8")).get("users", [])
+                        if not users_l:
+                            break
+                        for it in users_l:
+                            uname = str(it.get("username") or "").strip()
+                            if not uname:
+                                continue
+                            s_url = str(it.get("subscription_url") or "")
+                            if s_url and s_url.startswith("/"):
+                                s_url = sub_base + s_url
+                            st_str = str(it.get("status") or "active").lower()
+                            pg_map[uname.lower()] = {
+                                "exists": True,
+                                "username": uname,
+                                "used": safe_int(it.get("used_traffic")),
+                                "limit": max(0, safe_int(it.get("data_limit"))),
+                                "expire": pqs.parse_epoch_seconds(it.get("expire")),
+                                "enabled": st_str == "active",
+                                "note": str(it.get("note") or ""),
+                                "sub_url": s_url,
+                                "group_ids": list(it.get("group_ids") or []),
+                            }
+                        if len(users_l) < 100:
+                            break
+                        offset += 100
+                panel_maps[pid] = pg_map
+                panel_fetch_ok[pid] = True
+            except Exception as pge:
+                logging.warning(f"[BackgroundSync] Failed reading PasarGuard panel {pid}: {pge}")
+                panel_maps[pid] = {}
+                panel_fetch_ok[pid] = False
 
-            # Recalculate remaining
-            changed = False
-            if total_limit > 0:
-                calc_rem = max(0, total_limit - max_used)
-                if u.get("traffic_remaining_bytes") != calc_rem or u.get("traffic_total_bytes") != total_limit:
-                    u["traffic_remaining_bytes"] = calc_rem
-                    u["traffic_total_bytes"] = total_limit
+        elif is_guard_protocol_type(ptype):
+            try:
+                gg_map = {}
+                g_url, g_headers, g_sub_base, _ = get_guard_panel_connection(panel=p)
+                for it in fetch_goguard_raw_items(g_url, raise_on_error=True, auth_headers=g_headers):
+                    uname = str(it.get("username") or "").strip()
+                    if not uname:
+                        continue
+                    uname_l = uname.lower()
+                    s_link = str(it.get("subscription_link") or "")
+                    if s_link and s_link.startswith("/") and g_sub_base:
+                        s_link = g_sub_base + s_link
+                    elif not s_link and it.get("access_key") and g_sub_base:
+                        s_link = f"{g_sub_base}/access/{it['access_key']}"
+                    if s_link:
+                        goguard_sub_map[uname_l] = s_link
+                    svc_list = normalize_goguard_service_ids(
+                        it.get("services"),
+                        default_ids=([4] if ptype == "solidlayer" else [1]),
+                    )
+                    goguard_remote_services[(pid, uname_l)] = svc_list
+                    if pid == "panel_goguard_default":
+                        goguard_remote_services[uname_l] = svc_list
+                    gg_map[uname_l] = {
+                        "exists": True,
+                        "username": uname,
+                        "used": safe_int(it.get("total_usage")),
+                        "limit": max(0, safe_int(it.get("limit_usage"))),
+                        "expire": pqs.parse_epoch_seconds(it.get("limit_expire")),
+                        "enabled": pqs.parse_goguard_enabled(it),
+                        "note": str(it.get("note") or ""),
+                        "sub_url": s_link,
+                    }
+                panel_maps[pid] = gg_map
+                panel_fetch_ok[pid] = True
+            except Exception as gge:
+                logging.warning(f"[BackgroundSync] Failed reading Guard/SolidLayer panel {pid}: {gge}")
+                panel_maps[pid] = {}
+                panel_fetch_ok[pid] = False
+
+    return panel_maps, panel_fetch_ok, goguard_remote_services, goguard_sub_map
+
+
+def run_traffic_sync_cycle(force_min_baseline: bool = False):
+    """
+    Reconciles traffic consumption, remaining quota, expiration date, account active status,
+    missing panel accounts, and cached nodes across all assigned panels every 10 minutes.
+    """
+    with SYNC_CYCLE_LOCK:
+        try:
+            users = db.get_all_full_users()
+            valid_users = [
+                u for u in users
+                if str(u.get("pin", "")).strip().isdigit() and len(str(u.get("pin", "")).strip()) in (8, 10)
+            ]
+            if not valid_users:
+                return
+
+            panels_raw = db.get("__CONFIG_PANELS__")
+            try:
+                current_panels = json.loads(panels_raw) if panels_raw else DEFAULT_INITIAL_PANELS
+            except Exception:
+                current_panels = DEFAULT_INITIAL_PANELS
+
+            panel_maps, panel_fetch_ok, goguard_remote_services, _ = fetch_all_panel_user_maps(current_panels)
+
+            goguard_target_by_pid = {
+                p["id"]: (
+                    resolve_guard_panel_service_ids(p),
+                    str(p.get("type") or "goguard").strip().lower(),
+                )
+                for p in current_panels
+                if p.get("id") and is_guard_protocol_type(p.get("type"))
+            }
+
+            for u in valid_users:
+                pin = str(u.get("pin") or "").strip()
+                pre_edit_ts = u.get("updated_at")
+                target_tier_pids = get_effective_panel_ids_for_user(u, current_panels)
+                u_maps = u.get("remote_panel_mappings")
+                if not isinstance(u_maps, dict):
+                    u_maps = {}
+
+                # Check if Guard/SolidLayer services drifted on any assigned panel
+                goguard_service_drift = False
+                for gg_pid, (gg_target, gg_type) in goguard_target_by_pid.items():
+                    if gg_pid in target_tier_pids and gg_pid in u_maps:
+                        remote_uname = str(u_maps[gg_pid].get("username") or "").lower()
+                        rem_svc = goguard_remote_services.get((gg_pid, remote_uname)) or (
+                            goguard_remote_services.get(remote_uname) if gg_pid == "panel_goguard_default" else None
+                        )
+                        if remote_uname and rem_svc is not None:
+                            u_override = u.get("solidlayer_services") if gg_type == "solidlayer" else u.get("goguard_services")
+                            desired_svc = normalize_goguard_service_ids(
+                                u_override or gg_target,
+                                default_ids=([4] if gg_type == "solidlayer" else [1]),
+                            )
+                            if rem_svc != desired_svc:
+                                goguard_service_drift = True
+                                break
+
+                # Only reconcile panels whose upstream snapshot fetched cleanly in this cycle
+                safe_eval_pids = [pid for pid in target_tier_pids if panel_fetch_ok.get(pid, False)]
+                live_stats = {}
+                for pid in safe_eval_pids:
+                    st = pqs.match_user_in_panel_map(u, pid, panel_maps.get(pid, {}))
+                    if st:
+                        live_stats[pid] = st
+                        if st.get("sub_url") and pid not in u_maps:
+                            u_maps[pid] = {
+                                "username": st.get("username") or "",
+                                "subUrl": st["sub_url"],
+                                "panelType": next((p.get("type") for p in current_panels if p.get("id") == pid), ""),
+                            }
+
+                changed = False
+                if set(u.get("panel_ids") or []) != set(target_tier_pids):
+                    u["panel_ids"] = target_tier_pids
                     changed = True
 
-            if new_nodes and len(new_nodes) >= 3:
-                u["cached_nodes"] = new_nodes
-                changed = True
+                extra_panel_mapping = any(pid not in target_tier_pids for pid in list(u_maps.keys()))
 
-            if changed:
-                db.put(pin, json.dumps(u, ensure_ascii=False))
+                if safe_eval_pids:
+                    plan = pqs.reconcile_user_quota_state(
+                        u,
+                        safe_eval_pids,
+                        live_stats,
+                        force_min_baseline=force_min_baseline,
+                    )
+                    if plan["db_changed"] or not u.get("panel_usage_snapshots") or force_min_baseline:
+                        u["traffic_total_bytes"] = plan["target_total"]
+                        u["traffic_remaining_bytes"] = plan["target_remaining"]
+                        u["expires_at"] = plan["target_expire"]
+                        u["active"] = plan["target_active"]
+                        changed = True
 
-        logging.info(f"[BackgroundSync] Completed sync for {len(active_users)} active users.")
+                    pg_missing_groups_pids = {
+                        pid for pid in safe_eval_pids
+                        if next((p.get("type") for p in current_panels if p.get("id") == pid), "") == "pasarguard"
+                        and pid in live_stats
+                        and not live_stats[pid].get("group_ids")
+                    }
+                    dirty_pids = [
+                        pid for pid, act in plan["panel_actions"].items()
+                        if act["needs_update"]
+                        or (pid in goguard_target_by_pid and goguard_service_drift)
+                        or (pid in pg_missing_groups_pids)
+                    ]
+                    cur_snaps = dict(u.get("panel_usage_snapshots") or {})
+                    cur_snaps.update(plan["new_snapshots"])
+                    u["panel_usage_snapshots"] = cur_snaps
+                    if dirty_pids or extra_panel_mapping or force_min_baseline:
+                        try:
+                            push_pids = list(dict.fromkeys(dirty_pids)) if (not extra_panel_mapping and not force_min_baseline) else None
+                            u = sync_user_to_panels(u, target_panel_ids=push_pids)
+                            changed = True
+                        except Exception as sync_err:
+                            logging.warning(f"[BackgroundSync] Failed panel reconciliation for {pin}: {sync_err}")
+                    else:
+                        # Update baseline snapshots even when remote panels already match within tolerance
+                        changed = True
+
+                # Refresh cached_nodes from assigned subscription URLs for active users
+                if u.get("active", True):
+                    sub_urls = list(u.get("upstream_sub_urls") or [])
+                    if not sub_urls and u.get("upstream_sub_url"):
+                        sub_urls = [s.strip() for s in u["upstream_sub_url"].splitlines() if s.strip()]
+
+                    sub_by_priority = {}
+                    seen_urls = set()
+                    filtered_sub_urls = []
+                    urls_pruned = False
+                    for s_url in sub_urls:
+                        if not s_url or not s_url.startswith("http") or s_url in seen_urls:
+                            continue
+                        seen_urls.add(s_url)
+                        p_id, p_name, p_priority = resolve_panel_for_sub_url(s_url, current_panels)
+                        if p_id != "custom_panel" and target_tier_pids and p_id not in target_tier_pids:
+                            urls_pruned = True
+                            continue
+                        filtered_sub_urls.append(s_url)
+                        sub_by_priority.setdefault(p_priority, []).append((s_url, p_id, p_name))
+
+                    if urls_pruned:
+                        u["upstream_sub_urls"] = filtered_sub_urls
+                        u["upstream_sub_url"] = "\n".join(filtered_sub_urls)
+                        changed = True
+
+                    tier_nodes_map = {}
+                    zero_node_pids = set()
+                    for p_priority in sorted(sub_by_priority.keys()):
+                        tier_nodes_map[p_priority] = []
+                        for s_url, p_id, p_name in sub_by_priority[p_priority]:
+                            sub_data = fetch_subscription_data(s_url, timeout=7)
+                            panel_node_cnt = 0
+                            for r_line in sub_data["nodes_raw"]:
+                                node_obj = parse_raw_proxy_link(r_line, panel_id=p_id, panel_name=p_name, priority=p_priority)
+                                if not node_obj:
+                                    continue
+                                if panel_node_cnt < 150:
+                                    tier_nodes_map[p_priority].append(node_obj)
+                                    panel_node_cnt += 1
+                            if panel_node_cnt == 0 and p_id != "custom_panel":
+                                zero_node_pids.add(p_id)
+
+                    if zero_node_pids:
+                        try:
+                            logging.warning(f"[BackgroundSync] User {pin} active but got 0 nodes from {sorted(zero_node_pids)}; triggering self-heal sync.")
+                            u = sync_user_to_panels(u, target_panel_ids=list(zero_node_pids))
+                            changed = True
+                            sub_urls_healed = list(u.get("upstream_sub_urls") or [])
+                            for p_priority in list(sub_by_priority.keys()):
+                                for idx_s, (s_url, p_id, p_name) in enumerate(sub_by_priority[p_priority]):
+                                    if p_id in zero_node_pids:
+                                        healed_sub = ((u.get("remote_panel_mappings") or {}).get(p_id) or {}).get("subUrl") or s_url
+                                        if healed_sub in sub_urls_healed or healed_sub == s_url:
+                                            sub_data2 = fetch_subscription_data(healed_sub, timeout=7)
+                                            for r_line in sub_data2["nodes_raw"][:150]:
+                                                node_obj = parse_raw_proxy_link(r_line, panel_id=p_id, panel_name=p_name, priority=p_priority)
+                                                if node_obj:
+                                                    tier_nodes_map[p_priority].append(node_obj)
+                        except Exception as heal_err:
+                            logging.warning(f"[BackgroundSync] Self-heal for empty sub nodes failed ({pin}): {heal_err}")
+
+                    combined_nodes = []
+                    for p_priority in sorted(tier_nodes_map.keys()):
+                        combined_nodes.extend(tier_nodes_map[p_priority])
+
+                    if combined_nodes and u.get("cached_nodes") != combined_nodes:
+                        u["cached_nodes"] = combined_nodes
+                        changed = True
+
+                if changed:
+                    fresh_raw = db.get(pin)
+                    fresh_u = json.loads(fresh_raw) if fresh_raw else {}
+                    if fresh_u.get("updated_at") == pre_edit_ts:
+                        db.put(pin, json.dumps(u, ensure_ascii=False))
+
+            db.dump_to_backup_file()
+            try:
+                probe_goguard_gemini_ports(force=False)
+            except Exception as gg_probe_e:
+                logging.warning(f"[GuardGeminiProbe] Cycle probe error: {gg_probe_e}")
+            logging.info(f"[BackgroundSync] Completed 10m reconciliation for {len(valid_users)} users.")
+        except Exception as e:
+            logging.error(f"[BackgroundSync] Error in sync cycle: {e}")
+
+
+# ==========================================
+# GOGUARD GEMINI CAPABILITY & SPEED PROBER
+# ==========================================
+GUARD_GEMINI_CACHE_KEY = "__CONFIG_GUARD_GEMINI_PORTS__"
+GUARD_GEMINI_PROBE_INTERVAL_SEC = 1800
+XRAY_BIN_PATH = "/usr/local/x-ui/bin/xray-linux-amd64"
+_GUARD_GEMINI_PROBE_LOCK = threading.Lock()
+
+
+def _is_guard_node_gemini_restricted(node: dict) -> bool:
+    rem = str(node.get("remark") or "").lower()
+    restricted_tokens = (
+        "albania", "🇦🇱", " al ", "al •", "iran", "🇮🇷", "russia", "🇷🇺",
+        "china", "🇨🇳", "hong kong", "🇭🇰", "belarus", "🇧🇾", "turkey", "🇹🇷",
+        "armenia", "🇦🇲", "azerbaijan", "🇦🇿", "kazakhstan", "🇰🇿", "uzbekistan", "🇺🇿",
+    )
+    return any(tok in rem for tok in restricted_tokens)
+
+
+def _guard_country_preference_score(node: dict) -> int:
+    rem = str(node.get("remark") or "").lower()
+    prefs = [
+        ("🇩🇪", " de "), ("🇨🇭", " ch "), ("🇬🇧", " gb "), ("🇳🇱", " nl "),
+        ("🇫🇷", " fr "), ("🇺🇸", " us "), ("🇨🇦", " ca "), ("🇫🇮", " fi "),
+        ("🇸🇪", " se "), ("🇯🇵", " jp "),
+    ]
+    for idx, tokens in enumerate(prefs):
+        if any(t in rem or rem.startswith(t.strip()) for t in tokens):
+            return idx
+    return 50
+
+
+def _find_goguard_probe_nodes() -> list:
+    candidates_by_key = {}
+    users = db.get_all_full_users()
+    users.sort(key=lambda u: (0 if str(u.get("pin")) in ("22858950", "Arman4237340") else 1))
+    for u in users:
+        if u.get("active") is False:
+            continue
+        for n in (u.get("cached_nodes") or []):
+            if n.get("panel_id") != "panel_goguard_default":
+                continue
+            srv = str(n.get("server") or "").strip()
+            port = safe_int(n.get("port"))
+            uid = str(n.get("uuid") or "").strip()
+            if not srv or port <= 0 or not uid:
+                continue
+            k = (srv, port)
+            if k not in candidates_by_key:
+                candidates_by_key[k] = dict(n)
+        if candidates_by_key:
+            break
+    return list(candidates_by_key.values())
+
+
+def _probe_single_guard_node_for_gemini(node: dict, xray_bin: str = XRAY_BIN_PATH) -> dict:
+    import socket as _sock
+    import tempfile as _tf
+
+    port = safe_int(node.get("port"))
+    srv = str(node.get("server") or "").strip()
+    uid = str(node.get("uuid") or "").strip()
+    enc = str(node.get("encryption") or "none").strip()
+    path = str(node.get("path") or "/assets").strip()
+    host_h = str(node.get("hostHeader") or srv).strip()
+    mode = str(node.get("mode") or "auto").strip()
+    rem = str(node.get("remark") or f"{srv}:{port}")
+
+    with _sock.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        lp = s.getsockname()[1]
+
+    cfg = {
+        "log": {"loglevel": "error"},
+        "inbounds": [{"tag": "socks-in", "port": lp, "listen": "127.0.0.1", "protocol": "socks", "settings": {"auth": "noauth", "udp": False}}],
+        "outbounds": [{
+            "tag": "proxy",
+            "protocol": "vless",
+            "settings": {"vnext": [{"address": srv, "port": port, "users": [{"id": uid, "encryption": enc}]}]},
+            "streamSettings": {
+                "network": "xhttp",
+                "security": "none",
+                "xhttpSettings": {"host": host_h, "path": path, "mode": mode},
+            },
+        }],
+    }
+    tf = _tf.NamedTemporaryFile("w", suffix=".json", delete=False)
+    try:
+        json.dump(cfg, tf)
+        tf.close()
+        proc = subprocess.Popen([xray_bin, "-c", tf.name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        # Wait until Xray actually binds its local SOCKS5 port instead of blind fixed sleep
+        deadline = time.time() + 2.5
+        port_ready = False
+        while time.time() < deadline:
+            if proc.poll() is not None:
+                break
+            try:
+                with _sock.create_connection(("127.0.0.1", lp), timeout=0.15):
+                    port_ready = True
+                    break
+            except OSError:
+                time.sleep(0.05)
+        if not port_ready:
+            return {"server": srv, "port": port, "remark": rem, "ok": False, "http_code": "000", "latency_ms": 2500}
+        try:
+            code, redir, ms = "000", "", 0
+            for attempt in range(2):
+                t0 = time.time()
+                res_gem = subprocess.run([
+                    "curl", "-sS", "-m", "15", "-x", f"socks5h://127.0.0.1:{lp}",
+                    "-A", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/124.0.0.0 Safari/537.36",
+                    "-o", "/dev/null", "-w", "%{http_code}|%{redirect_url}",
+                    "https://gemini.google.com/app",
+                ], capture_output=True, text=True, timeout=18)
+                ms = int((time.time() - t0) * 1000)
+                parts = res_gem.stdout.strip().split("|", 1)
+                code = parts[0] if parts else "000"
+                redir = parts[1].lower() if len(parts) > 1 else ""
+                if code != "000" or attempt == 1:
+                    break
+                time.sleep(0.35)
+            ok = (code == "200") and ("unsupported" not in redir) and (not _is_guard_node_gemini_restricted(node))
+            return {"server": srv, "port": port, "remark": rem, "ok": ok, "http_code": code, "latency_ms": ms}
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(timeout=2)
+            except Exception:
+                proc.kill()
     except Exception as e:
-        logging.error(f"[BackgroundSync] Error in sync cycle: {e}")
+        return {"server": srv, "port": port, "remark": rem, "ok": False, "http_code": "ERR", "latency_ms": 99999, "error": str(e)}
+    finally:
+        try:
+            os.unlink(tf.name)
+        except Exception:
+            pass
+
+
+def probe_goguard_gemini_ports(force: bool = False) -> dict:
+    """Probes live GoGuard ports for Gemini HTTP 200 reachability & latency and caches sorted working ports."""
+    if not os.path.exists(XRAY_BIN_PATH):
+        return {}
+    if not _GUARD_GEMINI_PROBE_LOCK.acquire(blocking=False):
+        return {}
+    try:
+        now = int(time.time())
+        if not force:
+            raw_existing = db.get(GUARD_GEMINI_CACHE_KEY)
+            if raw_existing:
+                try:
+                    ex = json.loads(raw_existing)
+                    if now - int(ex.get("tested_at") or 0) < GUARD_GEMINI_PROBE_INTERVAL_SEC and ex.get("working"):
+                        return ex
+                except Exception:
+                    pass
+
+        probe_nodes = _find_goguard_probe_nodes()
+        if not probe_nodes:
+            return {}
+
+        results = []
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            for res in pool.map(_probe_single_guard_node_for_gemini, probe_nodes):
+                if res:
+                    results.append(res)
+
+        working = sorted(
+            [r for r in results if r.get("ok")],
+            key=lambda x: (int(x.get("latency_ms") or 99999), int(x.get("port") or 0)),
+        )
+        blocked_ports = sorted({int(r["port"]) for r in results if not r.get("ok") and r.get("port")})
+        # Never wipe or collapse a previously healthy cache on transient probe sweep jitter
+        raw_prev = db.get(GUARD_GEMINI_CACHE_KEY)
+        if raw_prev:
+            try:
+                prev_ex = json.loads(raw_prev)
+                prev_working = prev_ex.get("working") or []
+                if (not working and prev_working) or (len(working) <= 1 and len(prev_working) >= 4):
+                    logging.warning(f"[GuardGeminiProbe] Sweep yielded {len(working)} working ports vs {len(prev_working)} prior; preserving previous working list")
+                    return prev_ex
+            except Exception:
+                pass
+        payload = {
+            "tested_at": now,
+            "working": working,
+            "blocked_ports": blocked_ports,
+        }
+        db.put(GUARD_GEMINI_CACHE_KEY, json.dumps(payload, ensure_ascii=False))
+        logging.info(f"[GuardGeminiProbe] Verified {len(working)} working Guard ports (blocked={blocked_ports})")
+        return payload
+    finally:
+        _GUARD_GEMINI_PROBE_LOCK.release()
+
+
+def build_gemini_guard_nodes_for_user(user_data: dict, nodes: list, user_panel_ids: list) -> list:
+    """
+    Option B: Returns ranked Gemini-compatible GoGuard nodes for EVERY `normal` and `vip` user.
+    Only `unlimited` users are excluded from Gemini routing (`[]`).
+    Each node carries this user's own GoGuard UUID so Gemini traffic deducts cleanly from their account.
+    """
+    if _normalize_subscription_tier(user_data) == "unlimited":
+        return []
+
+    raw_gg = [n for n in (nodes or []) if n.get("panel_id") == "panel_goguard_default"]
+    if not raw_gg:
+        raw_gg = [n for n in (user_data.get("cached_nodes") or []) if n.get("panel_id") == "panel_goguard_default"]
+
+    dedup = {}
+    for n in raw_gg:
+        srv = str(n.get("server") or "").strip()
+        port = safe_int(n.get("port"))
+        if not srv or port <= 0:
+            continue
+        k = (srv, port)
+        if k not in dedup:
+            dedup[k] = dict(n)
+    if not dedup:
+        return []
+
+    probe_cache = {}
+    raw_cache = db.get(GUARD_GEMINI_CACHE_KEY)
+    if raw_cache:
+        try:
+            probe_cache = json.loads(raw_cache)
+        except Exception:
+            probe_cache = {}
+
+    blocked_ports = {int(p) for p in (probe_cache.get("blocked_ports") or [])}
+    verified_rank = {}
+    for idx, item in enumerate(probe_cache.get("working") or []):
+        vp = safe_int(item.get("port"))
+        if vp > 0 and vp not in verified_rank:
+            verified_rank[vp] = (idx, safe_int(item.get("latency_ms")))
+
+    candidates = [
+        n for (_srv, port), n in dedup.items()
+        if port not in blocked_ports and not _is_guard_node_gemini_restricted(n)
+    ]
+    if not candidates:
+        candidates = [n for n in dedup.values() if not _is_guard_node_gemini_restricted(n)]
+
+    def sort_key(n):
+        port = safe_int(n.get("port"))
+        v = verified_rank.get(port)
+        if v is not None:
+            return (0, v[0], v[1], port)
+        return (1, _guard_country_preference_score(n), 99999, port)
+
+    candidates.sort(key=sort_key)
+    out = []
+    for n in candidates[:6]:
+        item = dict(n)
+        port = safe_int(item.get("port"))
+        if port in verified_rank and verified_rank[port][1] > 0:
+            item["latency"] = verified_rank[port][1]
+        out.append(item)
+    return out
+
 
 def background_sync_thread():
-    # Initial delay on startup
     time.sleep(10)
     while True:
         run_traffic_sync_cycle()
-        time.sleep(300) # Sync every 5 minutes
+        time.sleep(pqs.BACKGROUND_SYNC_INTERVAL_SEC)
 
 sync_thread = threading.Thread(target=background_sync_thread, daemon=True)
-sync_thread.start()
+if os.environ.get("ASANVPN_SKIP_BG") != "1":
+    sync_thread.start()
+
+
+# ==========================================
+# APP VERSION & ABI SPLIT MANAGER
+# ==========================================
+def get_app_update_info(abi: str = None, edition: str = "mobile") -> dict:
+    is_tv = str(edition or "mobile").strip().lower() in ("tv", "androidtv", "android-tv")
+    edition_norm = "tv" if is_tv else "mobile"
+    raw = (db.get("__CONFIG_TV_APP_UPDATE__") if is_tv else None) or db.get("__CONFIG_APP_UPDATE__")
+    config = {}
+    if raw:
+        try:
+            config = json.loads(raw)
+        except Exception:
+            config = {}
+
+    ver_name = str(config.get("versionName") or config.get("version") or APP_VERSION).strip()
+    try:
+        ver_code = int(config.get("versionCode") or config.get("version_code") or APP_VERSION_CODE)
+    except Exception:
+        ver_code = APP_VERSION_CODE
+    force_update = bool(config.get("forceUpdate", False))
+    notes = str(config.get("releaseNotes") or config.get("changelog") or "بهینه‌سازی هوشمند سرعت دانلود در پس‌زمینه (در منوی چرخدنده)، رفع خطای اتصال کاربران جدید، فیلتر برنامه‌ها و پایداری شبکه").strip()
+
+    base_opt = "/opt/asanvpn"
+
+    def resolve_apk(abi_name):
+        if is_tv:
+            candidates = [
+                os.path.join(base_opt, f"AsanVPN-TV-v{ver_name}-{abi_name}.apk"),
+                os.path.join(base_opt, f"app-tv-{abi_name}-release.apk"),
+                os.path.join(base_opt, f"AsanVPN-TV-{abi_name}.apk"),
+            ]
+            if abi_name == "universal":
+                candidates.extend([
+                    os.path.join(base_opt, "AsanVPN-TV-universal.apk"),
+                    os.path.join(base_opt, "AsanVPN-TV.apk"),
+                ])
+        else:
+            candidates = [
+                os.path.join(base_opt, f"AsanVPN-v{ver_name}-{abi_name}.apk"),
+                os.path.join(base_opt, f"app-mobile-{abi_name}-release.apk"),
+                os.path.join(base_opt, f"AsanVPN-{abi_name}.apk"),
+                os.path.join(base_opt, f"asanvpn-{abi_name}.apk"),
+            ]
+            if abi_name == "universal":
+                candidates.extend([
+                    os.path.join(base_opt, f"AsanVPN-v{ver_name}-universal.apk"),
+                    os.path.join(base_opt, "AsanVPN-universal.apk"),
+                    os.path.join(base_opt, "AsanVPN.apk"),
+                    os.path.join(base_opt, "AsanVPN-latest.apk"),
+                    os.path.join(base_opt, "asanvpn.apk")
+                ])
+        for p in candidates:
+            if os.path.exists(p):
+                return p
+        return candidates[0]
+
+    files = {
+        "arm64-v8a": resolve_apk("arm64-v8a"),
+        "armeabi-v7a": resolve_apk("armeabi-v7a"),
+        "universal": resolve_apk("universal"),
+    }
+
+    sizes = {}
+    for k, p in files.items():
+        if os.path.exists(p):
+            sizes[k] = os.path.getsize(p)
+        else:
+            sizes[k] = 29350000 if "64" in k else (30265000 if "v7" in k else 85830000)
+
+    dl_path = "/download/tv" if is_tv else "/download"
+    ed_q = "&edition=tv" if is_tv else "&edition=mobile"
+    abis_info = {
+        "arm64-v8a": {
+            "url": f"https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir{dl_path}?abi=arm64-v8a{ed_q}",
+            "fallbackUrl": f"http://85.202.207.115{dl_path}?abi=arm64-v8a{ed_q}",
+            "size": sizes["arm64-v8a"]
+        },
+        "armeabi-v7a": {
+            "url": f"https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir{dl_path}?abi=armeabi-v7a{ed_q}",
+            "fallbackUrl": f"http://85.202.207.115{dl_path}?abi=armeabi-v7a{ed_q}",
+            "size": sizes["armeabi-v7a"]
+        },
+        "universal": {
+            "url": f"https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir{dl_path}?abi=universal{ed_q}",
+            "fallbackUrl": f"http://85.202.207.115{dl_path}?abi=universal{ed_q}",
+            "size": sizes["universal"]
+        }
+    }
+
+    target_dl = abis_info.get(abi, {}).get("url") if abi in abis_info else abis_info["universal"]["url"]
+    target_fallback = abis_info.get(abi, {}).get("fallbackUrl") if abi in abis_info else abis_info["universal"]["fallbackUrl"]
+    target_size = abis_info.get(abi, {}).get("size") if abi in abis_info else sizes["universal"]
+
+    share_url = str(config.get("shareUrl") or "https://drive.google.com/file/d/1Uwd1jj3AtZSX7Fdz95xYzAFaq7L6cYeP/view?usp=drivesdk").strip()
+    if any(bad in share_url.lower() for bad in ("armanpier", "asanvpn-dashboard", "arvanedge")):
+        share_url = "https://drive.google.com/file/d/1Uwd1jj3AtZSX7Fdz95xYzAFaq7L6cYeP/view?usp=drivesdk"
+
+    gh_apk = f"AsanVPN-TV-v{ver_name}-universal.apk" if is_tv else f"AsanVPN-v{ver_name}-universal.apk"
+    return {
+        "success": True,
+        "edition": edition_norm,
+        "versionName": ver_name,
+        "versionCode": ver_code,
+        "forceUpdate": force_update,
+        "totalSize": target_size,
+        "downloadUrl": target_dl,
+        "fallbackUrl": target_fallback,
+        "shareUrl": share_url,
+        "githubUrl": f"https://github.com/armanpier/AsanVPN/releases/download/v{ver_name}/{gh_apk}",
+        "releaseNotes": notes,
+        "abis": abis_info,
+        "publishedAt": int(time.time())
+    }
+
+
+def get_live_3xui_nodes_for_user(user_data):
+    """
+    Dynamically extracts fresh active 3X-UI nodes.
+    First tries authentic local 3X-UI subscription endpoint https://127.0.0.1:2016/xx11fs28c0ea3gr5/{subId}.
+    Guarantees 100% identical parameters to official 3X-UI subscription links (as seen in v2rayNG).
+    Falls back to querying local SQLite /etc/x-ui/x-ui.db with full parameter fidelity.
+    """
+    pin = str(user_data.get("pin") or "").strip()
+    name = (user_data.get("name") or "").lower()
+    clean_name = name.replace("@", "")
+
+    # Look for subId in user_data
+    sub_id = None
+    sub_url = user_data.get("remote_panel_mappings", {}).get("panel_3xui_default", {}).get("subUrl") or ""
+    if not sub_url:
+        for u in user_data.get("upstream_sub_urls", []):
+            if "2016" in u:
+                sub_url = u
+                break
+    if sub_url and "/" in sub_url:
+        sub_id = sub_url.rstrip("/").split("/")[-1]
+
+    xui_db_path = XUI_DB_PATH
+
+    # If subId not in user_data, look up in x-ui.db
+    if not sub_id and os.path.exists(xui_db_path) and pin:
+        try:
+            with sqlite3.connect(xui_db_path, timeout=5) as conn:
+                cur = conn.cursor()
+                cur.execute("SELECT sub_id FROM clients WHERE email = ? OR email = ? OR email LIKE ?", (f"user_{pin}", f"tg_{pin}", f"%_{pin[-6:]}"))
+                row = cur.fetchone()
+                if row and row[0]:
+                    sub_id = row[0]
+        except Exception:
+            pass
+
+    # 1. Primary: Fetch authentic subscription directly from local 3X-UI endpoint
+    if sub_id:
+        try:
+            local_url = f"https://127.0.0.1:2016/xx11fs28c0ea3gr5/{sub_id}"
+            req = urllib.request.Request(local_url, headers={"User-Agent": "v2rayNG/1.8.5"})
+            with urllib.request.urlopen(req, timeout=3, context=INSECURE_SSL_CTX) as resp:
+                if resp.status == 200:
+                    resp_body = resp.read().decode("utf-8", errors="replace").strip()
+                    if resp_body:
+                        decoded = base64.b64decode(resp_body).decode("utf-8", errors="replace")
+                        auth_nodes = []
+                        for line in decoded.strip().splitlines():
+                            line = line.strip()
+                            if not line:
+                                continue
+                            if "@localhost:" in line:
+                                line = line.replace("@localhost:", "@85.202.207.115:")
+                            node_obj = parse_raw_proxy_link(
+                                line,
+                                panel_id="panel_3xui_default",
+                                panel_name="سرور ۳X-UI اصلی",
+                                priority=1
+                            )
+                            if node_obj:
+                                node_obj["remark"] = sanitize_node_remark(node_obj.get("remark", ""))
+                                if node_obj.get("port") == 2082 and node_obj.get("type") in ("xhttp", "splithttp"):
+                                    ex_d = {"mode": "packet-up", "scMaxEachPostBytes": 16384, "xPaddingBytes": "100-1000", "xmux": {"maxConnections": 4, "cMaxReuseTimes": 1, "hMaxRequestTimes": 1}}
+                                    ex_str = json.dumps(ex_d, separators=(",", ":"))
+                                    node_obj["extra"] = ex_str
+                                    node_obj["mode"] = "packet-up"
+                                    rl = node_obj.get("raw_link") or ""
+                                    if "extra=" in rl:
+                                        node_obj["raw_link"] = re.sub(r"extra=[^&#]*", "extra=" + urllib.parse.quote(ex_str), rl)
+                                auth_nodes.append(node_obj)
+                        if auth_nodes:
+                            auth_nodes.sort(key=lambda x: (0 if x.get("port") == 2082 else 1))
+                            return auth_nodes
+        except Exception as e_sub:
+            logging.warning(f"Error fetching local 3X-UI sub for {pin}: {e_sub}")
+
+    # 2. Fallback: Parse directly from local x-ui.db SQLite
+    if not os.path.exists(xui_db_path):
+        return []
+    nodes = []
+    try:
+        with sqlite3.connect(xui_db_path, timeout=5) as conn:
+            cur = conn.cursor()
+            cur.execute("SELECT id, port, protocol, settings, stream_settings, remark FROM inbounds WHERE enable = 1")
+            inbounds = cur.fetchall()
+            for inb_id, port, proto, settings_raw, stream_raw, remark in inbounds:
+                try:
+                    s_json = json.loads(settings_raw or "{}")
+                    clients = s_json.get("clients", [])
+                    mapped_email = ((user_data.get("remote_panel_mappings") or {}).get("panel_3xui_default") or {}).get("username") or ""
+                    mapped_email_l = str(mapped_email).strip().lower()
+                    matched_client = None
+                    for c in clients:
+                        email = (c.get("email") or "").lower()
+                        if pqs.is_conflicting_pin_username(email, pin):
+                            continue
+                        if (mapped_email_l and email == mapped_email_l) or (pin and (pin in email or (len(pin) >= 6 and email.endswith(f"_{pin[-6:]}")))) or (clean_name and clean_name == email):
+                            matched_client = c
+                            break
+                    if not matched_client:
+                        continue
+                    
+                    stream_json = json.loads(stream_raw or "{}")
+                    net = stream_json.get("network", "tcp")
+                    sec = stream_json.get("security", "none")
+                    clean_remark = sanitize_node_remark(remark or f"Server-{port}")
+                    
+                    # Server IP resolution:
+                    # Port 443 (index) listens on direct VPS IP 85.202.207.115
+                    # Port 8443 (Tunnel-8443) and 28443 (Hysteria-Tunnel) route through Iran tunnel 188.121.110.232
+                    if port == 443 or "index" in clean_remark.lower() or not ("tunnel" in clean_remark.lower() or "ir" in clean_remark.lower()):
+                        server_ip = "85.202.207.115"
+                    else:
+                        server_ip = "188.121.110.232"
+                    
+                    node = {
+                        "panel_id": "panel_3xui_default",
+                        "panel_name": "سرور ۳X-UI اصلی",
+                        "panel_priority": 1,
+                        "protocol": proto.lower(),
+                        "remark": clean_remark,
+                        "server": server_ip,
+                        "port": port
+                    }
+                    
+                    if proto.lower() == "vless":
+                        uuid_val = matched_client.get("id", "")
+                        node["uuid"] = uuid_val
+                        node["flow"] = matched_client.get("flow", "")
+                        node["security"] = sec
+                        node["type"] = net
+                        node["encryption"] = "none"
+                        
+                        path_val = ""
+                        mode_val = "auto"
+                        host_val = ""
+                        if net in ["xhttp", "splithttp"]:
+                            x_settings = stream_json.get("xhttpSettings", {})
+                            path_val = x_settings.get("path") or "/index/main/"
+                            mode_val = x_settings.get("mode") or "auto"
+                            host_val = x_settings.get("host") or ""
+                            node["path"] = path_val
+                            node["mode"] = mode_val
+                            node["hostHeader"] = host_val
+                            ex_obj = {"mode": mode_val, "xPaddingBytes": x_settings.get("xPaddingBytes") or "100-1000"}
+                            if x_settings.get("scMaxEachPostBytes"):
+                                ex_obj["scMaxEachPostBytes"] = x_settings["scMaxEachPostBytes"]
+                            if x_settings.get("xmux"):
+                                ex_obj["xmux"] = x_settings["xmux"]
+                            node["extra"] = json.dumps(ex_obj)
+                        elif net == "ws":
+                            ws_settings = stream_json.get("wsSettings", {})
+                            path_val = ws_settings.get("path") or "/"
+                            host_val = ws_settings.get("headers", {}).get("Host") or ""
+                            node["path"] = path_val
+                            node["hostHeader"] = host_val
+                        
+                        sni_val = ""
+                        pbk_val = ""
+                        sid_val = ""
+                        spx_val = ""
+                        fp_val = "chrome"
+                        if sec == "reality":
+                            # In Reality XHTTP, host header MUST remain empty to avoid HTTP/2 authority mismatches
+                            host_val = ""
+                            node["hostHeader"] = ""
+                            r_settings = stream_json.get("realitySettings", {})
+                            s_names = r_settings.get("serverNames") or []
+                            if port == 8443 and "instinct.radeon.com" in s_names:
+                                sni_val = "instinct.radeon.com"
+                            elif port == 443 and "drivers.amd.com" in s_names:
+                                sni_val = "drivers.amd.com"
+                            elif s_names:
+                                sni_val = s_names[0]
+                            else:
+                                sni_val = "amd.com"
+                            
+                            r_inner = r_settings.get("settings", {})
+                            pbk_val = r_inner.get("publicKey", "")
+                            spx_val = r_inner.get("spiderX") or ""
+                            s_ids = r_settings.get("shortIds") or []
+                            if port == 8443 and "216a" in s_ids:
+                                sid_val = "216a"
+                            elif port == 443 and "4e0bbb18892126" in s_ids:
+                                sid_val = "4e0bbb18892126"
+                            elif s_ids:
+                                sid_val = s_ids[0]
+                            else:
+                                sid_val = ""
+                            fp_val = r_inner.get("fingerprint") or "chrome"
+                            
+                            node["sni"] = sni_val
+                            node["pbk"] = pbk_val
+                            node["sid"] = sid_val
+                            node["spx"] = spx_val
+                            node["fingerprint"] = fp_val
+                        
+                        elif sec == "tls":
+                            t_settings = stream_json.get("tlsSettings", {})
+                            sni_val = t_settings.get("serverName") or server_ip
+                            alpn_list = t_settings.get("alpn") or ["http/1.1"]
+                            node["sni"] = sni_val
+                            node["alpn"] = alpn_list
+
+                        raw_params = [
+                            ("encryption", "none"),
+                            ("security", sec),
+                            ("type", net)
+                        ]
+                        if path_val:
+                            raw_params.append(("path", path_val))
+                        if mode_val:
+                            raw_params.append(("mode", mode_val))
+                        if host_val:
+                            raw_params.append(("host", host_val))
+                        if sni_val:
+                            raw_params.append(("sni", sni_val))
+                        if fp_val:
+                            raw_params.append(("fp", fp_val))
+                        if pbk_val:
+                            raw_params.append(("pbk", pbk_val))
+                        if sid_val:
+                            raw_params.append(("sid", sid_val))
+                        if spx_val:
+                            raw_params.append(("spx", spx_val))
+                        if net in ["xhttp", "splithttp"]:
+                            raw_params.append(("extra", node.get("extra") or json.dumps({"mode": mode_val, "xPaddingBytes": "100-1000"})))
+                            raw_params.append(("x_padding_bytes", "100-1000"))
+                            raw_params.append(("support-x25519mlkem768", "true"))
+                        
+                        q_str = "&".join(f"{k}={urllib.parse.quote(str(v))}" for k, v in raw_params)
+                        node["raw_link"] = f"vless://{uuid_val}@{server_ip}:{port}?{q_str}#{urllib.parse.quote(clean_remark)}"
+                        
+                    elif proto.lower() in ["hysteria", "hysteria2", "hy2"]:
+                        auth_val = matched_client.get("auth") or matched_client.get("id") or ""
+                        node["protocol"] = "hysteria"
+                        node["uuid"] = auth_val
+                        node["password"] = auth_val
+                        node["type"] = "udp"
+                        node["security"] = "tls"
+                        tls_settings = stream_json.get("tlsSettings", {})
+                        sni_val = tls_settings.get("serverName") or "85.202.207.115"
+                        node["sni"] = sni_val
+                        node["hostHeader"] = sni_val
+                        node["raw_link"] = f"hysteria2://{auth_val}@{server_ip}:{port}?security=tls&sni={urllib.parse.quote(sni_val)}#{urllib.parse.quote(clean_remark)}"
+                    
+                    nodes.append(node)
+                except Exception as inner_e:
+                    logging.warning(f"Error parsing 3X-UI inbound {inb_id}: {inner_e}")
+    except Exception as e:
+        logging.warning(f"Error querying 3X-UI inbounds: {e}")
+    nodes.sort(key=lambda x: (0 if x.get("port") == 2082 else 1))
+    return nodes
 
 
 # ==========================================
@@ -557,12 +4035,107 @@ class ThreadedHTTPServer(ThreadingMixIn, HTTPServer):
     daemon_threads = True
 
 
+_SYNTHETIC_TEST_DEVICE_RE = re.compile(
+    r"^(?:test(?:[-_].*)?|.*[-_]test|debug[-_].*|sync[-_]test|new[-_]dev[-_]test|new[-_]phone[-_]device)$",
+    re.IGNORECASE,
+)
+DEVICE_STALE_PRUNE_SECONDS = 30 * 86400
+
+
+def is_synthetic_test_device_id(device_id: str) -> bool:
+    s = (device_id or "").strip()
+    return bool(not s or _SYNTHETIC_TEST_DEVICE_RE.match(s))
+
+
+def reconcile_user_devices(user: dict, device_id: str, now: int) -> tuple[bool, int, bool]:
+    """
+    Validates & updates user's bound device list cleanly:
+    - Deduplicates and strips empty/synthetic test IDs from real device slots.
+    - Tracks per-device last_seen timestamps and prunes inactive devices (>30d) if full.
+    Returns (allowed, max_dev, mutated).
+    """
+    raw_max = user.get("max_devices")
+    try:
+        max_dev = int(raw_max) if raw_max is not None and str(raw_max).strip() != "" else 2
+    except Exception:
+        max_dev = 2
+
+    raw_devices = user.get("devices") or ([] if not user.get("device_id") else [user.get("device_id")])
+    last_seen = dict(user.get("device_last_seen") or {})
+    cleaned_devices = []
+    seen = set()
+    mutated = False
+
+    for d in raw_devices:
+        ds = str(d or "").strip()
+        if not ds or is_synthetic_test_device_id(ds):
+            mutated = True
+            last_seen.pop(ds, None)
+            continue
+        if ds not in seen:
+            seen.add(ds)
+            cleaned_devices.append(ds)
+            if ds not in last_seen:
+                last_seen[ds] = now
+                mutated = True
+        else:
+            mutated = True
+
+    if len(cleaned_devices) != len(raw_devices):
+        mutated = True
+
+    req_dev = (device_id or "").strip()
+    if not req_dev or is_synthetic_test_device_id(req_dev):
+        user["devices"] = cleaned_devices
+        user["device_last_seen"] = last_seen
+        user["device_id"] = cleaned_devices[0] if cleaned_devices else user.get("device_id", "")
+        return True, max_dev, mutated
+
+    if req_dev in seen:
+        last_seen[req_dev] = now
+        user["devices"] = cleaned_devices
+        user["device_last_seen"] = last_seen
+        user["device_id"] = cleaned_devices[0] if cleaned_devices else req_dev
+        return True, max_dev, True
+
+    # New device connecting
+    if max_dev > 0 and len(cleaned_devices) >= max_dev:
+        # Prune stale devices inactive for > 30 days before rejecting
+        active_devices = [
+            d for d in cleaned_devices
+            if (now - int(last_seen.get(d, now))) <= DEVICE_STALE_PRUNE_SECONDS
+        ]
+        if len(active_devices) < len(cleaned_devices):
+            for d in cleaned_devices:
+                if d not in active_devices:
+                    last_seen.pop(d, None)
+            cleaned_devices = active_devices
+            mutated = True
+
+        if len(cleaned_devices) >= max_dev:
+            user["devices"] = cleaned_devices
+            user["device_last_seen"] = last_seen
+            user["device_id"] = cleaned_devices[0] if cleaned_devices else ""
+            return False, max_dev, mutated
+
+    cleaned_devices.append(req_dev)
+    last_seen[req_dev] = now
+    user["devices"] = cleaned_devices
+    user["device_last_seen"] = last_seen
+    user["device_id"] = cleaned_devices[0]
+    return True, max_dev, True
+
+
 class RequestHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
     def send_cors_headers(self):
         self.send_header("Access-Control-Allow-Origin", "*")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type, X-Admin-Token, X-Edge-Secret, Authorization")
+        self.send_header("Connection", "close")
         self.send_header("Server", "AsanVPN-Edge-VPS/1.0")
+        self.close_connection = True
 
     def do_OPTIONS(self):
         self.send_response(204)
@@ -585,19 +4158,42 @@ class RequestHandler(BaseHTTPRequestHandler):
             qs = urllib.parse.parse_qs(parsed.query)
             token = qs.get("token", [""])[0] or qs.get("admin_token", [""])[0] or qs.get("key", [""])[0]
         token = token.strip()
-        custom_pwd = db.get("__ADMIN_CUSTOM_PASSWORD__") or ADMIN_PASSWORD
-        valid_tokens = [custom_pwd.strip(), ADMIN_PASSWORD.strip()]
-        auth_ok = token in valid_tokens or token.lower() in [vt.lower() for vt in valid_tokens]
-        return auth_ok
+        custom_pwd = (db.get("__ADMIN_CUSTOM_PASSWORD__") or ADMIN_PASSWORD).strip()
+        valid_tokens = [custom_pwd, ADMIN_PASSWORD.strip()]
+        if token:
+            for vt in valid_tokens:
+                if hmac.compare_digest(token, vt) or hmac.compare_digest(token.lower(), vt.lower()):
+                    return True
+
+        # Check authorization cookie
+        cookie_hdr = self.headers.get("Cookie") or self.headers.get("cookie") or ""
+        if "asan_edge_auth=" in cookie_hdr:
+            for part in cookie_hdr.split(";"):
+                part = part.strip()
+                if part.startswith("asan_edge_auth="):
+                    cookie_token = part.split("asan_edge_auth=")[1].strip()
+                    for vt in valid_tokens:
+                        if cookie_token and (hmac.compare_digest(cookie_token, vt) or hmac.compare_digest(cookie_token.lower(), vt.lower())):
+                            return True
+        return False
 
     def send_json(self, status_code, data):
         payload = json.dumps(data, ensure_ascii=False).encode("utf-8")
         self.send_response(status_code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(payload)))
+        self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+        self.send_header("Vary", "User-Agent, X-Asan-Edition")
+        self.send_header("Pragma", "no-cache")
+        self.send_header("Expires", "0")
         self.send_cors_headers()
         self.end_headers()
-        self.wfile.write(payload)
+        if self.command != "HEAD":
+            self.wfile.write(payload)
+            try:
+                self.wfile.flush()
+            except Exception:
+                pass
 
     def read_json_body(self):
         try:
@@ -608,6 +4204,9 @@ class RequestHandler(BaseHTTPRequestHandler):
         except Exception:
             pass
         return {}
+
+    def do_HEAD(self):
+        self.do_GET()
 
     def do_GET(self):
         parsed = urllib.parse.urlparse(self.path)
@@ -632,71 +4231,211 @@ class RequestHandler(BaseHTTPRequestHandler):
 
         # Admin Dashboard Frontend
         if path in ["/", "/admin", "/dashboard", "/panel", "/portal"]:
-            qs = urllib.parse.parse_qs(parsed.query)
-            query_key = qs.get("key", [""])[0] or qs.get("token", [""])[0] or qs.get("auth", [""])[0]
-            cookie_hdr = self.headers.get("Cookie") or self.headers.get("cookie") or ""
-            is_authorized = (
-                (query_key in [ADMIN_PASSWORD, db.get("__ADMIN_CUSTOM_PASSWORD__") or ADMIN_PASSWORD]) or
-                ("asan_edge_auth=Arman4237340" in cookie_hdr) or
-                self.check_admin_auth()
-            )
-            if is_authorized and os.path.exists(DASHBOARD_HTML_PATH):
+            if os.path.exists(DASHBOARD_HTML_PATH):
                 with open(DASHBOARD_HTML_PATH, "rb") as f:
                     html_bytes = f.read()
                 self.send_response(200)
                 self.send_header("Content-Type", "text/html; charset=utf-8")
                 self.send_header("Content-Length", str(len(html_bytes)))
-                self.send_header("Set-Cookie", "asan_edge_auth=Arman4237340; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000")
+                self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
                 self.send_cors_headers()
                 self.end_headers()
-                self.wfile.write(html_bytes)
+                if self.command != "HEAD":
+                    self.wfile.write(html_bytes)
+                    try:
+                        self.wfile.flush()
+                    except Exception:
+                        pass
                 return
             else:
-                # Decoy response for unauthorized visitors
-                return self.send_json(200, {
-                    "status": "active",
-                    "service": "AsanVPN Edge Routing Gateway",
-                    "pop": "IR",
-                    "time": int(time.time())
-                })
+                return self.send_json(404, {"error": "Dashboard template not found"})
 
-        # Version check
+        # Dedicated Android TV version check (completely separated from mobile)
+        if path in ["/api/v1/tv/version", "/api/v1/app/tv/version"]:
+            qs = urllib.parse.parse_qs(parsed.query)
+            abi = qs.get("abi", [None])[0]
+            info = get_app_update_info(abi, edition="tv")
+            return self.send_json(200, {**info, "server_time": int(time.time())})
+
+        # Version check (supports ?abi=arm64-v8a|armeabi-v7a&edition=mobile|tv)
         if path in ["/api/v1/app/version", "/api/v1/version", "/version"]:
-            return self.send_json(200, {
-                "success": True,
-                "versionName": APP_VERSION,
-                "versionCode": APP_VERSION_CODE,
-                "totalSize": 60620405,
-                "downloadUrl": "https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir/download",
-                "fallbackUrl": "http://95.182.87.115/download",
-                "githubUrl": GITHUB_APK_URL,
-                "releaseNotes": "طراحی سه‌بعدی لوکس جدید با دو تم روشن و تاریک (Porcelain و Obsidian)، گوی مغناطیسی چندلایه، پایداری بالاتر اتصال",
-                "publishedAt": int(time.time())
+            qs = urllib.parse.parse_qs(parsed.query)
+            abi = qs.get("abi", [None])[0]
+            ua = self.headers.get("User-Agent", "")
+            x_ed = (self.headers.get("X-Asan-Edition") or "").strip().lower()
+            default_ed = "tv" if ("AsanVPN-TV" in ua or "-TV" in ua or x_ed == "tv") else "mobile"
+            edition = qs.get("edition", [default_ed])[0]
+            # Serve authentic TV update metadata to legacy TV builds (<1.3.92) that still query /api/v1/app/version.
+            # Safe because legacy un-editioned `AsanVPN-Updater` /download probes are rejected below so downloadApk falls through to edition=tv downloadUrl.
+            is_tv_req = str(edition or "").strip().lower() in ("tv", "androidtv", "android-tv") or "-TV" in ua or "AsanVPN-TV" in ua or x_ed == "tv"
+            info = get_app_update_info(abi, edition=("tv" if is_tv_req else edition))
+            return self.send_json(200, {**info, "server_time": int(time.time())})
+
+        # Free Cloudflare WARP WireGuard profile provisioning for app startup
+        if path == "/api/v1/warp":
+            wc = get_or_register_warp_profile()
+            if wc:
+                return self.send_json(200, {"status": "success", "warp_config": wc})
+            return self.send_json(503, {
+                "status": "error",
+                "message_fa": "امکان ایجاد پروفایل Cloudflare WARP در سرور وجود ندارد."
             })
 
-        # Direct APK Download
-        if path in ["/download", "/AsanVPN.apk", "/apk"]:
-            apk_path = "/opt/asanvpn/AsanVPN.apk"
-            if os.path.exists(apk_path):
+        # Direct APK Download (dedicated /download/tv for Android TV, /download for mobile)
+        if path in ["/download", "/downloads", "/download/tv", "/downloads/tv", "/AsanVPN.apk", "/apk"] or path.startswith("/download/") or path.startswith("/downloads/"):
+            qs = urllib.parse.parse_qs(parsed.query)
+            abi = qs.get("abi", [None])[0]
+            ua = self.headers.get("User-Agent", "")
+            x_ed = (self.headers.get("X-Asan-Edition") or "").strip().lower()
+            if path in ["/download/tv", "/downloads/tv"] or path.startswith("/download/tv/") or path.startswith("/downloads/tv/"):
+                edition = "tv"
+                is_tv = True
+                if not abi:
+                    sub = path.removeprefix("/download/tv").removeprefix("/downloads/tv").strip("/")
+                    abi = sub or None
+                if abi and abi.strip().lower() == "tv":
+                    abi = None
+            else:
+                default_ed = "tv" if ("AsanVPN-TV" in ua or "-TV" in ua or x_ed == "tv" or (abi or "").strip().lower() == "tv") else "mobile"
+                edition = qs.get("edition", [default_ed])[0]
+                is_tv = str(edition or "mobile").strip().lower() in ("tv", "androidtv", "android-tv") or "AsanVPN-TV" in ua or "-TV" in ua or x_ed == "tv"
+                if (abi or "").strip().lower() == "tv":
+                    abi = None
+                if not abi:
+                    if path.startswith("/download/"):
+                        abi = path.removeprefix("/download/").strip("/")
+                    elif path.startswith("/downloads/"):
+                        abi = path.removeprefix("/downloads/").strip("/")
+
+            abi_norm = (abi or "").strip()
+            valid_abis = ("", "universal", "arm64-v8a", "arm64", "armeabi-v7a", "armeabi", "armv7")
+            safe_direct_apk = os.path.basename(abi_norm) if (abi_norm and abi_norm == os.path.basename(abi_norm) and abi_norm.endswith(".apk") and (("AsanVPN-TV" in abi_norm or "-tv-" in abi_norm.lower()) == is_tv)) else None
+
+            if (
+                not is_tv
+                and not safe_direct_apk
+                and ua.strip() == "AsanVPN-Updater"
+                and "edition" not in qs
+                and not x_ed
+            ):
+                return self.send_json(400, {
+                    "success": False,
+                    "error": "Un-editioned updater probe rejected; retry using explicit edition downloadUrl"
+                })
+
+            if abi_norm.lower() not in valid_abis and not (safe_direct_apk and os.path.exists(os.path.join("/opt/asanvpn", safe_direct_apk))):
+                return self.send_json(400, {"success": False, "error": f"Invalid ABI or mismatched APK parameter: {abi_norm}"})
+
+            update_info = get_app_update_info(abi, edition=edition)
+            ver_name = update_info.get("versionName") or APP_VERSION
+
+            apk_path = None
+            filename = f"AsanVPN-TV-v{ver_name}-universal.apk" if is_tv else f"AsanVPN-v{ver_name}-universal.apk"
+
+            if safe_direct_apk and os.path.exists(os.path.join("/opt/asanvpn", safe_direct_apk)):
+                apk_path = os.path.join("/opt/asanvpn", safe_direct_apk)
+                filename = safe_direct_apk
+            elif abi_norm.lower() in ("arm64-v8a", "arm64"):
+                cands = (
+                    [
+                        f"/opt/asanvpn/AsanVPN-TV-v{ver_name}-arm64-v8a.apk",
+                        "/opt/asanvpn/app-tv-arm64-v8a-release.apk",
+                        "/opt/asanvpn/AsanVPN-TV-arm64-v8a.apk",
+                    ] if is_tv else [
+                        f"/opt/asanvpn/AsanVPN-v{ver_name}-arm64-v8a.apk",
+                        "/opt/asanvpn/app-mobile-arm64-v8a-release.apk",
+                        "/opt/asanvpn/AsanVPN-arm64-v8a.apk",
+                        "/opt/asanvpn/asanvpn-arm64.apk",
+                    ]
+                )
+                for cand in cands:
+                    if os.path.exists(cand):
+                        apk_path = cand
+                        filename = f"AsanVPN-TV-v{ver_name}-arm64-v8a.apk" if is_tv else f"AsanVPN-v{ver_name}-arm64-v8a.apk"
+                        break
+            elif abi_norm.lower() in ("armeabi-v7a", "armeabi", "armv7"):
+                cands = (
+                    [
+                        f"/opt/asanvpn/AsanVPN-TV-v{ver_name}-armeabi-v7a.apk",
+                        "/opt/asanvpn/app-tv-armeabi-v7a-release.apk",
+                        "/opt/asanvpn/AsanVPN-TV-armeabi-v7a.apk",
+                    ] if is_tv else [
+                        f"/opt/asanvpn/AsanVPN-v{ver_name}-armeabi-v7a.apk",
+                        "/opt/asanvpn/app-mobile-armeabi-v7a-release.apk",
+                        "/opt/asanvpn/AsanVPN-armeabi-v7a.apk",
+                    ]
+                )
+                for cand in cands:
+                    if os.path.exists(cand):
+                        apk_path = cand
+                        filename = f"AsanVPN-TV-v{ver_name}-armeabi-v7a.apk" if is_tv else f"AsanVPN-v{ver_name}-armeabi-v7a.apk"
+                        break
+
+            if not apk_path:
+                univ_cands = (
+                    [
+                        f"AsanVPN-TV-v{ver_name}-universal.apk",
+                        "app-tv-universal-release.apk",
+                        "AsanVPN-TV-universal.apk",
+                        "AsanVPN-TV.apk",
+                    ] if is_tv else [
+                        f"AsanVPN-v{ver_name}-universal.apk",
+                        "app-mobile-universal-release.apk",
+                        "AsanVPN-universal.apk",
+                        "AsanVPN.apk",
+                        "AsanVPN-latest.apk",
+                        "asanvpn.apk",
+                        f"AsanVPN-v{ver_name}-arm64-v8a.apk",
+                        "AsanVPN-arm64-v8a.apk",
+                    ]
+                )
+                for candidate_name in univ_cands:
+                    p = os.path.join("/opt/asanvpn", candidate_name)
+                    if os.path.exists(p):
+                        apk_path = p
+                        filename = f"AsanVPN-TV-v{ver_name}-universal.apk" if is_tv else f"AsanVPN-v{ver_name}-universal.apk"
+                        break
+
+            if apk_path and os.path.exists(apk_path):
                 file_size = os.path.getsize(apk_path)
                 self.send_response(200)
                 self.send_header("Content-Type", "application/vnd.android.package-archive")
                 self.send_header("Content-Length", str(file_size))
-                self.send_header("Content-Disposition", f'attachment; filename="AsanVPN-v{APP_VERSION}-universal.apk"')
+                self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+                self.send_header("X-Asan-Edition", "tv" if is_tv else "mobile")
+                self.send_header("Vary", "User-Agent, X-Asan-Edition")
                 self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+                self.send_header("Pragma", "no-cache")
+                self.send_header("Expires", "0")
                 self.send_cors_headers()
                 self.end_headers()
                 if self.command != "HEAD":
                     with open(apk_path, "rb") as f:
-                        while chunk := f.read(65536):
+                        while chunk := f.read(131072):
                             self.wfile.write(chunk)
+                    try:
+                        self.wfile.flush()
+                    except Exception:
+                        pass
                 return
             else:
+                gh_fallback_apk = f"AsanVPN-TV-v{ver_name}-universal.apk" if is_tv else f"AsanVPN-v{ver_name}-universal.apk"
                 self.send_response(302)
-                self.send_header("Location", GITHUB_APK_URL)
+                self.send_header("Location", f"https://github.com/armanpier/AsanVPN/releases/download/v{ver_name}/{gh_fallback_apk}")
+                self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
                 self.send_cors_headers()
                 self.end_headers()
                 return
+
+        # ADMIN: Get App Update Configuration
+        if path == "/api/v1/admin/config/update":
+            if not self.check_admin_auth():
+                return self.send_json(401, {"error": "Unauthorized", "message": "رمز عبور یا توکن مدیریت نامعتبر است"})
+            qs = urllib.parse.parse_qs(parsed.query)
+            abi = qs.get("abi", [None])[0]
+            info = get_app_update_info(abi)
+            return self.send_json(200, {"success": True, "config": info})
 
         # ADMIN: Get single user
         if path == "/api/v1/admin/user":
@@ -722,13 +4461,153 @@ class RequestHandler(BaseHTTPRequestHandler):
                 "users": users
             })
 
+        # ADMIN: Inspect Privacy-Safe Telemetry Logs & Panel Health
+        if path == "/api/v1/admin/telemetry/logs":
+            if not self.check_admin_auth():
+                return self.send_json(401, {"error": "Unauthorized", "message": "رمز عبور یا توکن مدیریت نامعتبر است"})
+            qs = urllib.parse.parse_qs(parsed.query)
+            limit = max(1, min(200, safe_int(qs.get("limit", [50])[0], 50)))
+            try:
+                raw_logs = db.get("__TELEMETRY_LOGS__")
+                reports = json.loads(raw_logs) if raw_logs else []
+                if not isinstance(reports, list):
+                    reports = []
+            except Exception:
+                reports = []
+            return self.send_json(200, {
+                "success": True,
+                "telemetry_config": get_telemetry_config(),
+                "panel_health": get_panel_health_snapshot(),
+                "total": len(reports),
+                "reports": list(reversed(reports[-limit:])),
+            })
+
         # ADMIN: Get panels
         if path == "/api/v1/admin/panels":
             if not self.check_admin_auth():
                 return self.send_json(401, {"error": "Unauthorized", "message": "رمز عبور یا توکن مدیریت نامعتبر است"})
             panels_json = db.get("__CONFIG_PANELS__")
-            panels = json.loads(panels_json) if panels_json else []
+            panels = json.loads(panels_json) if panels_json else DEFAULT_INITIAL_PANELS
             return self.send_json(200, {"panels": panels})
+
+        # ADMIN: Download / Export Full System Backup
+        if path in ["/api/v1/admin/backup/download", "/api/v1/admin/backup/export", "/api/v1/admin/backup"]:
+            if not self.check_admin_auth():
+                return self.send_json(401, {"error": "Unauthorized", "message": "رمز عبور یا توکن مدیریت نامعتبر است"})
+            all_kv = db.get_all_kv()
+            timestamp_str = time.strftime("%Y-%m-%d_%H-%M-%S")
+            backup_payload = {
+                "_asanvpn_meta": {
+                    "version": "2.0",
+                    "backup_time": int(time.time()),
+                    "backup_date": time.strftime("%Y-%m-%d %H:%M:%S UTC", time.gmtime()),
+                    "server_ip": "85.202.207.115",
+                    "key_count": len(all_kv)
+                },
+                "kv_data": all_kv
+            }
+            raw_bytes = json.dumps(backup_payload, ensure_ascii=False, indent=2).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw_bytes)))
+            self.send_header("Content-Disposition", f'attachment; filename="asanvpn-backup-{timestamp_str}.json"')
+            self.send_cors_headers()
+            self.end_headers()
+            self.wfile.write(raw_bytes)
+            try:
+                self.wfile.flush()
+            except Exception:
+                pass
+            return
+
+        # ADMIN: Remote Users from Panel
+        if path == "/api/v1/admin/panels/remote_users":
+            if not self.check_admin_auth():
+                return self.send_json(401, {"error": "Unauthorized", "message": "رمز عبور یا توکن مدیریت نامعتبر است"})
+            qs = urllib.parse.parse_qs(parsed.query)
+            target_pid = qs.get("panel_id", [""])[0].strip()
+            panels_json = db.get("__CONFIG_PANELS__")
+            panels = json.loads(panels_json) if panels_json else DEFAULT_INITIAL_PANELS
+            target_panel = next((p for p in panels if p.get("id") == target_pid), None)
+            remote_users = []
+            if target_panel:
+                p_type = target_panel.get("type", "").lower()
+                p_url = target_panel.get("url", "")
+                p_key = target_panel.get("apiKey", "")
+                p_sub = target_panel.get("subBaseUrl", "")
+                p_auth = target_panel.get("authType", "apiKey")
+                p_user = target_panel.get("username", "")
+                p_pass = target_panel.get("password", "")
+
+                if is_guard_protocol_type(p_type):
+                    g_url, g_headers, g_sub, _ = get_guard_panel_connection(panel=target_panel)
+                    remote_users = fetch_goguard_remote_users(g_url, p_key, g_sub, panel_type=p_type, auth_headers=g_headers)
+                elif (p_auth == "userPass" or (p_user and p_pass)) and ("pasarguard" in p_type or "marzban" in p_type):
+                    remote_users = fetch_pasarguard_remote_users(p_url, p_user, p_pass, p_sub)
+                elif "3x" in p_type or p_type == "3xui":
+                    xui_db_path = "/etc/x-ui/x-ui.db"
+                    if os.path.exists(xui_db_path):
+                        try:
+                            with sqlite3.connect(xui_db_path, timeout=5) as conn:
+                                cur = conn.cursor()
+                                traffic_map = {}
+                                cur.execute("SELECT email, up, down, total, expiry_time, enable FROM client_traffics")
+                                for em, up, down, tot, exp_ms, en in cur.fetchall():
+                                    if em:
+                                        traffic_map[em.lower()] = {
+                                            "used": (up or 0) + (down or 0),
+                                            "total": tot or 0,
+                                            "expire": (exp_ms // 1000) if (exp_ms and exp_ms > 0) else 0,
+                                            "enable": bool(en)
+                                        }
+                                cur.execute("SELECT id, settings FROM inbounds")
+                                for inb_id, inb_settings_raw in cur.fetchall():
+                                    if inb_settings_raw:
+                                        try:
+                                            inb_cfg = json.loads(inb_settings_raw)
+                                            for c in inb_cfg.get("clients", []):
+                                                c_email = c.get("email", "")
+                                                c_sub_id = c.get("subId") or c.get("id") or ""
+                                                sub_link = p_sub.replace("{subId}", c_sub_id) if (p_sub and "{subId}" in p_sub) else f"https://85.202.207.115:2016/xx11fs28c0ea3gr5/{c_sub_id}"
+                                                t_info = traffic_map.get(c_email.lower(), {})
+                                                d_limit = t_info.get("total") or int(c.get("totalGB", 0) or 0)
+                                                u_traf = t_info.get("used", 0)
+                                                c_exp = t_info.get("expire") or (int(c.get("expiryTime", 0)) // 1000 if c.get("expiryTime") else 0)
+                                                remote_users.append({
+                                                    "name": c_email,
+                                                    "username": c_email,
+                                                    "subUrl": sub_link,
+                                                    "data_limit": d_limit,
+                                                    "used_traffic": u_traf,
+                                                    "expire": c_exp,
+                                                    "status": "active" if c.get("enable", True) else "disabled",
+                                                    "panelType": "3xui"
+                                                })
+                                        except Exception:
+                                            pass
+                        except Exception as e:
+                            logging.warning(f"Error reading 3X-UI remote users: {e}")
+                elif "pasarguard" in p_type and p_key:
+                    try:
+                        req = urllib.request.Request(f"{p_url.rstrip('/')}/api/users", headers={"User-Agent": "Mozilla/5.0", "Authorization": f"ApiKey {p_key}", "X-API-KEY": p_key})
+                        with urllib.request.urlopen(req, timeout=7, context=INSECURE_SSL_CTX) as res:
+                            if res.status == 200:
+                                u_data = json.loads(res.read().decode("utf-8"))
+                                for u in u_data.get("users", []):
+                                    uname = u.get("username", "")
+                                    s_url = u.get("subscription_url") or ""
+                                    if s_url and s_url.startswith("/") and p_sub:
+                                        s_url = p_sub.rstrip("/") + s_url
+                                    remote_users.append({
+                                        "name": uname,
+                                        "username": uname,
+                                        "subUrl": s_url,
+                                        "panelType": "pasarguard"
+                                    })
+                    except Exception as e:
+                        logging.warning(f"Error reading PasarGuard remote users with API key: {e}")
+
+            return self.send_json(200, {"success": True, "users": remote_users})
 
         # ADMIN: Get current password
         if path == "/api/v1/admin/password":
@@ -746,18 +4625,56 @@ class RequestHandler(BaseHTTPRequestHandler):
 
         # ADMIN: Login
         if path == "/api/v1/admin/login":
+            forwarded = self.headers.get("X-Forwarded-For") or ""
+            cf_ip = self.headers.get("CF-Connecting-IP") or ""
+            ar_ip = self.headers.get("AR-Real-IP") or ""
+            client_ip = cf_ip or ar_ip or (forwarded.split(",")[0].strip() if forwarded else "") or self.client_address[0]
+            admin_ip_key = f"admin_ip:{client_ip}"
+
+            # Rate limit check for admin brute-force protection
+            is_locked, rem_sec = check_rate_limit(admin_ip_key, "")
+            if is_locked:
+                return self.send_json(429, {
+                    "success": False,
+                    "error": f"تعداد تلاش‌های ناموفق ورود بیش از ۳ بار بوده است. لطفاً {max(1, rem_sec // 60)} دقیقه دیگر تلاش کنید.",
+                    "retry_after_seconds": rem_sec
+                })
+
             input_token = str(body.get("token") or body.get("password") or self.headers.get("X-Admin-Token") or "").strip()
             custom_pwd = (db.get("__ADMIN_CUSTOM_PASSWORD__") or ADMIN_PASSWORD).strip()
-            if input_token == custom_pwd or input_token == ADMIN_PASSWORD:
-                return self.send_json(200, {
+            admin_pwd = ADMIN_PASSWORD.strip()
+
+            is_valid = bool(input_token) and (hmac.compare_digest(input_token, custom_pwd) or hmac.compare_digest(input_token, admin_pwd))
+            if is_valid:
+                clear_rate_limit(admin_ip_key, "")
+                payload = json.dumps({
                     "success": True,
                     "message": "ورود با موفقیت انجام شد.",
                     "token": input_token
-                })
+                }, ensure_ascii=False).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(payload)))
+                self.send_header("Set-Cookie", f"asan_edge_auth={input_token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000")
+                self.send_cors_headers()
+                self.end_headers()
+                self.wfile.write(payload)
+                try:
+                    self.wfile.flush()
+                except Exception:
+                    pass
+                return
             else:
+                locked, rem_sec, rem_attempts = record_failed_attempt(admin_ip_key, "")
+                if locked:
+                    return self.send_json(429, {
+                        "success": False,
+                        "error": "تعداد تلاش‌های ناموفق ورود بیش از حد مجاز بوده است. دسترسی مدیریت به مدت ۳۰ دقیقه مسدود شد.",
+                        "retry_after_seconds": 1800
+                    })
                 return self.send_json(401, {
                     "success": False,
-                    "error": "رمز عبور وارد شده نادرست است."
+                    "error": f"رمز عبور وارد شده نادرست است. ({rem_attempts} فرصت باقی مانده)"
                 })
 
         # Check Admin Auth for all admin endpoints
@@ -787,9 +4704,19 @@ class RequestHandler(BaseHTTPRequestHandler):
                     traffic_bytes_to_add = int(round(traffic_gb * (1024**3)))
                     current_total = int(user.get("traffic_total_bytes", 0) or 0)
                     current_rem = int(user.get("traffic_remaining_bytes", 0) or 0)
-                    user["traffic_total_bytes"] = current_total + traffic_bytes_to_add
-                    user["traffic_remaining_bytes"] = max(0, current_rem) + traffic_bytes_to_add
+                    if traffic_gb <= 0 or (current_total == 0 and current_rem < 0):
+                        user["traffic_total_bytes"] = 0
+                        user["traffic_remaining_bytes"] = -1
+                    else:
+                        user["traffic_total_bytes"] = current_total + traffic_bytes_to_add
+                        user["traffic_remaining_bytes"] = max(0, current_rem) + traffic_bytes_to_add
 
+                    user["panel_usage_snapshots"] = {}
+                    user["updated_at"] = now
+                    try:
+                        user = sync_user_to_panels(user)
+                    except Exception as sync_ext_err:
+                        logging.warning(f"Error syncing user to panels on extend: {sync_ext_err}")
                     db.put(pin, json.dumps(user, ensure_ascii=False))
                     return self.send_json(200, {
                         "status": "success",
@@ -803,64 +4730,460 @@ class RequestHandler(BaseHTTPRequestHandler):
 
             # ADMIN: Add/Edit User
             if path in ["/api/v1/admin/user", "/api/v1/admin/create", "/api/v1/admin/update"]:
+                # Idempotency check for bot retries (never mint duplicate PINs for same order/test claim)
+                req_idem = str(body.get("idempotency_key") or "").strip()
+                if req_idem and path in ["/api/v1/admin/user", "/api/v1/admin/create"]:
+                    for existing_u in db.get_all_full_users():
+                        if str(existing_u.get("idempotency_key") or "").strip() == req_idem:
+                            return self.send_json(200, {
+                                "success": True,
+                                "status": "idempotent",
+                                "user": existing_u,
+                                "message": "کاربر از قبل برای این سفارش ثبت شده است."
+                            })
+
                 pin = str(body.get("pin", "")).strip()
                 if not pin:
                     pin = generate_secure_10digit_pin(lambda p: db.get(p) is not None)
                     body["pin"] = pin
                 if not is_valid_pin_format(pin):
                     return self.send_json(400, {"error": "Invalid PIN", "message": "کد اشتراک باید ۱۰ رقم (یا ۸ رقم برای کدهای قدیمی) باشد."})
-                
-                now = int(time.time())
-                days = int(body.get("days", 30))
-                traffic_gb = float(body.get("traffic_gb", 0))
-                traffic_bytes = int(round(traffic_gb * (1024**3))) if traffic_gb > 0 else (body.get("traffic_total_bytes") or 0)
-                if not body.get("created_at"):
-                    body["created_at"] = now
-                if not body.get("expires_at"):
-                    body["expires_at"] = now + (days * 86400)
-                if "traffic_total_bytes" not in body or not body["traffic_total_bytes"]:
-                    body["traffic_total_bytes"] = traffic_bytes
-                if "traffic_remaining_bytes" not in body or not body["traffic_remaining_bytes"]:
-                    body["traffic_remaining_bytes"] = traffic_bytes
-                if "active" not in body:
-                    body["active"] = True
 
-                db.put(pin, json.dumps(body, ensure_ascii=False))
+                raw_existing = db.get(pin)
+                user_record = {}
+                if raw_existing:
+                    try:
+                        user_record = json.loads(raw_existing)
+                    except Exception:
+                        user_record = {}
+
+                has_explicit_panel_ids = "panel_ids" in body and isinstance(body.get("panel_ids"), list)
+                reset_override = bool(body.get("reset_panel_override")) or (body.get("custom_panel_override") is False)
+
+                # Merge body onto user_record
+                incoming_name = str(body.get("name") or "").strip()
+                if incoming_name and is_foreign_shadow_name(incoming_name, pin):
+                    return self.send_json(400, {
+                        "error": "Invalid shadow username",
+                        "message": "نام کاربر نمی‌تواند شناسه سیستمی یا پین کاربر دیگری باشد."
+                    })
+                is_new_record = not bool(user_record)
+                preserved_name = str(user_record.get("name") or "").strip() if not is_new_record else ""
+
+                for k, v in body.items():
+                    if k in ("reset_panel_override", "name"):
+                        continue
+                    if v is not None:
+                        user_record[k] = v
+
+                if is_new_record:
+                    req_source = str(body.get("source") or "").strip().lower()
+                    if not req_source:
+                        if body.get("telegram_id") or incoming_name.lower().startswith(("telegram", "test tg", "test_tg")):
+                            req_source = "telegram"
+                        else:
+                            req_source = "admin"
+                    user_record["name"] = build_canonical_username(pin, incoming_name, source=req_source)
+                else:
+                    # Option A: u.name is immutable after creation so editing grandfathered legacy users never fails
+                    user_record["name"] = preserved_name or build_canonical_username(pin, incoming_name, source="admin")
+
+                # Normalize subscription tier and resolve panel_ids (respecting manual per-user overrides!)
+                raw_tier = str(user_record.get("subscription_tier") or "normal").lower()
+                user_record["subscription_tier"] = raw_tier if raw_tier in ("vip", "unlimited") else "normal"
+                panels_raw_cfg = db.get("__CONFIG_PANELS__")
+                try:
+                    cfg_panels = json.loads(panels_raw_cfg) if panels_raw_cfg else list(DEFAULT_INITIAL_PANELS)
+                except Exception:
+                    cfg_panels = list(DEFAULT_INITIAL_PANELS)
+                valid_cfg_ids = {p["id"] for p in cfg_panels if p.get("id")}
+
+                if reset_override:
+                    user_record["custom_panel_override"] = False
+                    user_record["panel_ids"] = get_effective_panel_ids_for_user(user_record, cfg_panels)
+                elif has_explicit_panel_ids:
+                    chosen_panel_ids = [pid for pid in dict.fromkeys(body.get("panel_ids") or []) if pid in valid_cfg_ids]
+                    user_record["panel_ids"] = chosen_panel_ids
+                    user_record["custom_panel_override"] = True
+                else:
+                    user_record["panel_ids"] = get_effective_panel_ids_for_user(user_record, cfg_panels)
+
+                now = int(time.time())
+                user_record["updated_at"] = now
+                days_val = body.get("days")
+                if days_val is not None and str(days_val).strip() != "":
+                    try:
+                        d_num = int(days_val)
+                        if d_num > 0:
+                            user_record["expires_at"] = now + (d_num * 86400)
+                        elif d_num == 0:
+                            user_record["expires_at"] = now - 3600 # Expired
+                    except Exception:
+                        pass
+                elif not user_record.get("expires_at"):
+                    user_record["expires_at"] = now + (30 * 86400)
+
+                traffic_gb_val = body.get("traffic_gb")
+                if traffic_gb_val is not None and str(traffic_gb_val).strip() != "":
+                    try:
+                        t_gb = float(traffic_gb_val)
+                        if t_gb > 0:
+                            t_bytes = int(round(t_gb * (1024**3)))
+                            old_total = int(user_record.get("traffic_total_bytes", 0) or 0)
+                            old_rem = int(user_record.get("traffic_remaining_bytes", 0) or 0)
+                            used_est = max(0, old_total - old_rem) if old_total > 0 else 0
+                            user_record["traffic_total_bytes"] = t_bytes
+                            user_record["traffic_remaining_bytes"] = max(0, t_bytes - used_est)
+                            if user_record["traffic_remaining_bytes"] > 0 and body.get("active") is not False:
+                                user_record["active"] = True
+                        else:
+                            user_record["traffic_total_bytes"] = 0
+                            user_record["traffic_remaining_bytes"] = -1
+                            if body.get("active") is not False:
+                                user_record["active"] = True
+                        user_record["panel_usage_snapshots"] = {}
+                    except Exception:
+                        pass
+                elif "traffic_total_bytes" not in user_record:
+                    user_record["traffic_total_bytes"] = 0
+                    user_record["traffic_remaining_bytes"] = -1
+
+                if not user_record.get("created_at"):
+                    user_record["created_at"] = now
+                if "active" not in user_record:
+                    user_record["active"] = True
+                if user_record.get("traffic_total_bytes", 0) > 0 and int(user_record.get("traffic_remaining_bytes", 0) or 0) == 0:
+                    user_record["active"] = False
+                user_record["panel_usage_snapshots"] = {}
+
+                # Synchronize user across assigned panels (Option 1: create remote accounts ONLY on brand-new user creation)
+                try:
+                    allow_panel_create = bool(is_new_record or path == "/api/v1/admin/create")
+                    user_record = sync_user_to_panels(user_record, allow_create=allow_panel_create)
+                except Exception as sync_e:
+                    logging.warning(f"Error during user panel sync: {sync_e}")
+
+                db.put(pin, json.dumps(user_record, ensure_ascii=False))
+                db.dump_to_backup_file()
                 return self.send_json(200, {
                     "success": True,
                     "status": "created" if path == "/api/v1/admin/create" else "success",
-                    "user": body,
-                    "message": "کاربر با موفقیت ثبت شد."
+                    "user": user_record,
+                    "message": "کاربر با موفقیت ثبت و با پنل‌ها همگام شد."
                 })
 
-            # ADMIN: Delete User (POST)
+                # ADMIN: Delete User (POST)
             if path == "/api/v1/admin/delete":
                 pin = str(body.get("pin", "")).strip()
                 if not pin:
                     return self.send_json(400, {"error": "Missing PIN"})
-                db.delete(pin)
-                return self.send_json(200, {"status": "success", "message": f"کاربر {pin} حذف شد."})
+                self._delete_user_by_pin(pin)
+                return self.send_json(200, {"status": "success", "message": f"کاربر {pin} با موفقیت از سرور و تمامی پنل‌ها حذف شد."})
 
-            # ADMIN: Save Panels
+            # ADMIN: Save Panels (Supports single panel update/add OR bulk list update)
             if path in ["/api/v1/admin/panels", "/api/v1/admin/panels/save"]:
-                panels = body.get("panels", [])
-                db.put("__CONFIG_PANELS__", json.dumps(panels, ensure_ascii=False))
-                return self.send_json(200, {"success": True, "message": "لیست پنل‌ها با موفقیت ذخیره گردید."})
+                panels_raw = db.get("__CONFIG_PANELS__")
+                try:
+                    existing_panels = json.loads(panels_raw) if panels_raw else list(DEFAULT_INITIAL_PANELS)
+                except Exception:
+                    existing_panels = list(DEFAULT_INITIAL_PANELS)
 
-            # ADMIN: Test Panel Latency
+                # Case A: Bulk list of panels
+                if "panels" in body and isinstance(body.get("panels"), list):
+                    new_panels = body["panels"]
+                    if not new_panels and not body.get("allow_empty"):
+                        return self.send_json(400, {"error": "Refusing to overwrite panels with empty list."})
+                    db.put("__CONFIG_PANELS__", json.dumps(new_panels, ensure_ascii=False))
+                    db.dump_to_backup_file()
+                    return self.send_json(200, {"success": True, "message": "لیست پنل‌ها با موفقیت ذخیره گردید."})
+
+                # Case B: Single panel save / edit (Sent from dashboard panel modal)
+                target_id = body.get("id") or ""
+                p_name = str(body.get("name", "")).strip()
+                p_type = str(body.get("type", "3xui")).strip().lower()
+                p_auth = str(body.get("authType", "apiKey")).strip()
+                p_url = normalize_panel_url(str(body.get("url", "")))
+                p_api_key = str(body.get("apiKey", "")).strip()
+                p_user = str(body.get("username", "")).strip()
+                p_pass = str(body.get("password", "")).strip()
+                p_sub_base = str(body.get("subBaseUrl", "")).strip()
+                p_priority = int(body.get("priority", 1) or 1)
+                p_auto_sync = bool(body.get("autoSync", True))
+                p_normal_enabled = bool(body.get("normalEnabled", True))
+                p_vip_enabled = bool(body.get("vipEnabled", False))
+                p_unlimited_enabled = bool(body.get("unlimitedEnabled", False))
+                has_goguard_services = "goguardServices" in body and isinstance(body.get("goguardServices"), list)
+                svc_default = [4] if p_type == "solidlayer" else [1]
+                p_goguard_services = normalize_goguard_service_ids(body.get("goguardServices"), default_ids=svc_default) if has_goguard_services else None
+                p_goguard_labels = body.get("goguardServiceLabels") if isinstance(body.get("goguardServiceLabels"), dict) else None
+
+                if not p_name or not p_url:
+                    return self.send_json(400, {"error": "Missing required fields", "message": "نام و آدرس پنل الزامی هستند."})
+
+                matched = False
+                saved_panel = None
+                for i, p in enumerate(existing_panels):
+                    if target_id and p.get("id") == target_id:
+                        existing_panels[i]["name"] = p_name
+                        existing_panels[i]["type"] = p_type
+                        existing_panels[i]["authType"] = p_auth
+                        existing_panels[i]["url"] = p_url
+                        existing_panels[i]["apiKey"] = p_api_key
+                        existing_panels[i]["username"] = p_user
+                        existing_panels[i]["password"] = p_pass
+                        existing_panels[i]["subBaseUrl"] = p_sub_base
+                        existing_panels[i]["priority"] = p_priority
+                        existing_panels[i]["autoSync"] = p_auto_sync
+                        existing_panels[i]["normalEnabled"] = p_normal_enabled
+                        existing_panels[i]["vipEnabled"] = p_vip_enabled
+                        existing_panels[i]["unlimitedEnabled"] = p_unlimited_enabled
+                        if p_goguard_services is not None:
+                            existing_panels[i]["goguardServices"] = p_goguard_services
+                        if p_goguard_labels is not None:
+                            existing_panels[i]["goguardServiceLabels"] = p_goguard_labels
+                        saved_panel = existing_panels[i]
+                        matched = True
+                        break
+
+                if not matched:
+                    new_id = target_id or f"panel_{p_type}_{int(time.time())}"
+                    saved_panel = {
+                        "id": new_id,
+                        "name": p_name,
+                        "type": p_type,
+                        "authType": p_auth,
+                        "url": p_url,
+                        "apiKey": p_api_key,
+                        "username": p_user,
+                        "password": p_pass,
+                        "subBaseUrl": p_sub_base,
+                        "priority": p_priority,
+                        "autoSync": p_auto_sync,
+                        "normalEnabled": p_normal_enabled,
+                        "vipEnabled": p_vip_enabled,
+                        "unlimitedEnabled": p_unlimited_enabled,
+                        "goguardServices": p_goguard_services if p_goguard_services is not None else ([4] if p_type == "solidlayer" else [1]),
+                        "goguardServiceLabels": p_goguard_labels or ({"4": "Full"} if p_type == "solidlayer" else {}),
+                        "userCount": 0,
+                        "createdAt": int(time.time()),
+                        "lastSync": None,
+                        "lastSyncStatus": None,
+                        "lastSyncMessage": None
+                    }
+                    existing_panels.append(saved_panel)
+
+                db.put("__CONFIG_PANELS__", json.dumps(existing_panels, ensure_ascii=False))
+                # Immediately update panel_priority & panel_name inside all users' cached_nodes so priorities shift in <10ms
+                try:
+                    prio_by_id = {p["id"]: int(p.get("priority", 1)) for p in existing_panels if p.get("id")}
+                    name_by_id = {p["id"]: p.get("name", "") for p in existing_panels if p.get("id")}
+                    for u_obj in db.get_all_full_users():
+                        u_pin = str(u_obj.get("pin") or "").strip()
+                        c_nodes = u_obj.get("cached_nodes") or []
+                        if not u_pin or not c_nodes:
+                            continue
+                        node_updated = False
+                        for cn in c_nodes:
+                            cn_pid = cn.get("panel_id")
+                            if cn_pid in prio_by_id:
+                                if cn.get("panel_priority") != prio_by_id[cn_pid] or cn.get("panel_name") != name_by_id[cn_pid]:
+                                    cn["panel_priority"] = prio_by_id[cn_pid]
+                                    cn["panel_name"] = name_by_id[cn_pid]
+                                    node_updated = True
+                        if node_updated:
+                            c_nodes.sort(key=lambda n: int(n.get("panel_priority", 99)))
+                            u_obj["cached_nodes"] = c_nodes
+                            db.put(u_pin, json.dumps(u_obj, ensure_ascii=False))
+                except Exception as prio_upd_e:
+                    logging.warning(f"Immediate priority propagation error: {prio_upd_e}")
+                db.dump_to_backup_file()
+                # Apply GoGuard/SolidLayer service filter batch-immediately + refresh all cached_nodes in background
+                def apply_panel_update_bg():
+                    try:
+                        if saved_panel and is_guard_protocol_type(saved_panel.get("type")) and p_goguard_services is not None:
+                            gg_url, gg_headers, _, _ = get_guard_panel_connection(panel=saved_panel)
+                            gg_pid = saved_panel.get("id")
+                            affected_usernames = []
+                            for u_obj in db.get_all_full_users():
+                                eff_pids = get_effective_panel_ids_for_user(u_obj, existing_panels)
+                                if gg_pid in eff_pids:
+                                    u_map = (u_obj.get("remote_panel_mappings") or {}).get(gg_pid) or {}
+                                    uname = str(u_map.get("username") or "").strip()
+                                    if uname:
+                                        affected_usernames.append(uname)
+                            for uname_chunk in _chunk_list(affected_usernames, 10):
+                                batch_payload = json.dumps({"usernames": uname_chunk, "services": p_goguard_services}).encode("utf-8")
+                                req_batch = urllib.request.Request(
+                                    f"{gg_url}/api/subscriptions",
+                                    data=batch_payload,
+                                    headers=gg_headers,
+                                    method="PUT"
+                                )
+                                with urllib.request.urlopen(req_batch, timeout=12, context=INSECURE_SSL_CTX) as br:
+                                    logging.info(f"[{saved_panel.get('type')}] Batch updated services={p_goguard_services} for {len(uname_chunk)} users (status={br.status})")
+                    except Exception as gg_be:
+                        logging.warning(f"[Guard/SolidLayer] Batch service push warning: {gg_be}")
+                    run_traffic_sync_cycle()
+                try:
+                    threading.Thread(target=apply_panel_update_bg, daemon=True).start()
+                except Exception as te:
+                    logging.warning(f"Failed to spawn background sync after panel update: {te}")
+                return self.send_json(200, {
+                    "success": True,
+                    "panel": saved_panel,
+                    "message": "مشخصات پنل با موفقیت ذخیره گردید."
+                })
+
+            # ADMIN: List live GoGuard / SolidLayer services
+            if path == "/api/v1/admin/panels/goguard_services":
+                target_pid = str(body.get("panel_id") or "").strip()
+                g_type = str(body.get("type") or "").strip().lower()
+                g_url = str(body.get("url") or "").strip()
+                g_key = str(body.get("apiKey") or "").strip()
+                g_user = str(body.get("username") or "").strip()
+                g_pass = str(body.get("password") or "").strip()
+                g_auth = str(body.get("authType") or "").strip()
+                if target_pid:
+                    panels_raw = db.get("__CONFIG_PANELS__")
+                    cfg_p = json.loads(panels_raw) if panels_raw else list(DEFAULT_INITIAL_PANELS)
+                    matched_p = next((p for p in cfg_p if p.get("id") == target_pid), None)
+                    if matched_p:
+                        g_type = g_type or str(matched_p.get("type") or "goguard").lower()
+                        g_url = g_url or (matched_p.get("url") or "")
+                        g_key = g_key or (matched_p.get("apiKey") or "")
+                        g_user = g_user or (matched_p.get("username") or "")
+                        g_pass = g_pass or (matched_p.get("password") or "")
+                        g_auth = g_auth or (matched_p.get("authType") or "apiKey")
+                try:
+                    c_url, c_headers, _, c_type = get_guard_panel_connection(
+                        panel_url=g_url,
+                        api_key=g_key,
+                        panel_type=g_type or "goguard",
+                        username=g_user,
+                        password=g_pass,
+                        auth_type=g_auth,
+                    )
+                    services = fetch_goguard_services(c_url, auth_headers=c_headers, panel_type=c_type)
+                    return self.send_json(200, {"success": True, "services": services})
+                except Exception as ge:
+                    return self.send_json(502, {"success": False, "error": str(ge), "message": f"خطا در دریافت سرویس‌ها: {ge}"})
+
+            # ADMIN: Delete Panel
+            if path in ["/api/v1/admin/panels/delete", "/api/v1/admin/panel/delete"]:
+                target_id = body.get("id") or body.get("panel_id")
+                if not target_id:
+                    return self.send_json(400, {"error": "Missing panel id"})
+                panels_raw = db.get("__CONFIG_PANELS__")
+                existing_panels = json.loads(panels_raw) if panels_raw else []
+                new_panels = [p for p in existing_panels if p.get("id") != target_id]
+                db.put("__CONFIG_PANELS__", json.dumps(new_panels, ensure_ascii=False))
+                db.dump_to_backup_file()
+                return self.send_json(200, {"success": True, "message": "پنل مورد نظر با موفقیت حذف گردید."})
+
+            # ADMIN: Backup Restore / Import
+            if path in ["/api/v1/admin/backup/restore", "/api/v1/admin/backup/import"]:
+                if not body:
+                    return self.send_json(400, {"error": "Empty backup payload"})
+                kv_data = body.get("kv_data") if (isinstance(body, dict) and "kv_data" in body) else body
+                if not isinstance(kv_data, dict):
+                    return self.send_json(400, {"error": "Invalid backup format. Expected key-value dictionary."})
+                db.import_from_dict(kv_data)
+                db.dump_to_backup_file()
+                # Also ensure all users in DB are synced to panels
+                try:
+                    for u_obj in db.get_all_users():
+                        u_pin = u_obj.get("pin")
+                        if u_pin:
+                            synced_u = sync_user_to_panels(u_obj)
+                            db.put(u_pin, json.dumps(synced_u, ensure_ascii=False))
+                except Exception as sync_all_err:
+                    logging.warning(f"Error syncing users across panels: {sync_all_err}")
+
+                threading.Thread(target=run_traffic_sync_cycle, daemon=True).start()
+                return self.send_json(200, {
+                    "success": True,
+                    "restored_keys": len(kv_data),
+                    "message": f"بکاپ با موفقیت بازیابی شد ({len(kv_data)} رکورد بروزرسانی گردید)."
+                })
+
+            # ADMIN: Test Panel Latency & Auth
             if path == "/api/v1/admin/panels/test":
+                p_id = body.get("panel_id") or body.get("id") or ""
                 p_url = body.get("url", "").strip()
                 p_type = body.get("type", "").lower()
+                p_auth = body.get("authType", "apiKey")
                 p_key = body.get("apiKey", "")
+                p_user = body.get("username", "").strip()
+                p_pass = body.get("password", "").strip()
+
+                if (not p_url or (not p_key and not (p_user and p_pass))) and p_id:
+                    panels_json = db.get("__CONFIG_PANELS__")
+                    if panels_json:
+                        try:
+                            for p in json.loads(panels_json):
+                                if p.get("id") == p_id:
+                                    p_url = p.get("url", "").strip()
+                                    p_type = p.get("type", "").lower()
+                                    p_auth = p.get("authType", "apiKey")
+                                    p_key = p.get("apiKey", "")
+                                    p_user = p.get("username", "").strip()
+                                    p_pass = p.get("password", "").strip()
+                                    break
+                        except Exception:
+                            pass
+
+                p_url = normalize_panel_url(p_url)
                 start_t = time.time()
                 try:
-                    if p_type == "pasarguard":
-                        req = urllib.request.Request(f"{p_url.rstrip('/')}/api/users", headers={"Authorization": f"ApiKey {p_key}"})
-                    elif p_type == "goguard":
-                        req = urllib.request.Request(f"{p_url.rstrip('/')}/api/subscriptions", headers={"X-API-Key": p_key})
+                    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AsanVPN/1.0"}
+                    if (p_auth == "userPass" or (p_user and p_pass)) and ("pasarguard" in p_type or "marzban" in p_type):
+                        tok = get_panel_jwt_token(p_url, p_user, p_pass, force_refresh=True)
+                        if not tok:
+                            return self.send_json(200, {"ok": False, "error": "احراز هویت ناموفق بود (نام کاربری یا رمز عبور اشتباه است)", "message": "خطا در لاگین به پنل"})
+                        headers["Authorization"] = f"Bearer {tok}"
+                        req = urllib.request.Request(f"{p_url.rstrip('/')}/api/users", headers=headers)
+                        with urllib.request.urlopen(req, timeout=7, context=INSECURE_SSL_CTX) as res:
+                            elapsed = int((time.time() - start_t) * 1000)
+                            u_data = json.loads(res.read().decode("utf-8"))
+                            cnt = len(u_data.get("users", [])) if isinstance(u_data, dict) else len(u_data)
+                            return self.send_json(200, {
+                                "ok": True,
+                                "latency": elapsed,
+                                "message": f"اتصال و لاگین موفق با اکانت {p_user} ({elapsed}ms - {cnt} کاربر در پنل)"
+                            })
+                    elif p_type == "pasarguard":
+                        headers["Authorization"] = f"ApiKey {p_key}"
+                        headers["X-API-KEY"] = p_key
+                        req = urllib.request.Request(f"{p_url.rstrip('/')}/api/users", headers=headers)
+                    elif is_guard_protocol_type(p_type):
+                        _, gg_headers, _, _ = get_guard_panel_connection(
+                            panel_url=p_url,
+                            api_key=p_key,
+                            panel_type=p_type,
+                            username=p_user,
+                            password=p_pass,
+                            auth_type=p_auth,
+                        )
+                        if not gg_headers.get("X-API-Key") and not gg_headers.get("Authorization"):
+                            return self.send_json(200, {"ok": False, "error": "احراز هویت ناموفق بود (کلید API یا نام کاربری/رمز نامعتبر)", "message": "خطا در احراز هویت پنل"})
+                        req = urllib.request.Request(f"{p_url.rstrip('/')}/api/subscriptions?limit=1", headers=gg_headers)
+                        with urllib.request.urlopen(req, timeout=7, context=INSECURE_SSL_CTX) as res:
+                            elapsed = int((time.time() - start_t) * 1000)
+                            g_data = json.loads(res.read().decode("utf-8"))
+                            g_total = g_data.get("total", len(g_data.get("items", []))) if isinstance(g_data, dict) else 0
+                            return self.send_json(200, {
+                                "ok": True,
+                                "latency": elapsed,
+                                "message": f"اتصال موفق به پنل ({elapsed}ms - {g_total} اشتراک)"
+                            })
+                    elif p_type == "3xui" or "3x" in p_type:
+                        xui_db = "/etc/x-ui/x-ui.db"
+                        if os.path.exists(xui_db):
+                            return self.send_json(200, {"ok": True, "latency": 1, "message": "اتصال محلی ۳X-UI فعال است (1ms)"})
+                        req = urllib.request.Request(p_url, headers=headers)
                     else:
-                        req = urllib.request.Request(p_url)
-                    with urllib.request.urlopen(req, timeout=5, context=INSECURE_SSL_CTX) as res:
+                        req = urllib.request.Request(p_url, headers=headers)
+                    with urllib.request.urlopen(req, timeout=7, context=INSECURE_SSL_CTX) as res:
                         elapsed = int((time.time() - start_t) * 1000)
                         return self.send_json(200, {"ok": True, "latency": elapsed, "message": f"اتصال موفق ({elapsed}ms)"})
                 except Exception as e:
@@ -923,16 +5246,306 @@ class RequestHandler(BaseHTTPRequestHandler):
 
             # ADMIN: Sync Panels (Manual trigger)
             if path in ["/api/v1/admin/sync_panels", "/api/v1/admin/panels/sync"]:
-                threading.Thread(target=run_traffic_sync_cycle, daemon=True).start()
+                if not _SYNC_PANELS_LOCK.acquire(blocking=False):
+                    return self.send_json(409, {
+                        "success": False,
+                        "message": "همگام‌سازی پنل‌ها هم‌اکنون در حال اجراست. لطفاً چند ثانیه صبر کنید."
+                    })
+                try:
+                    p_id = body.get("id") or body.get("panel_id") or ""
+                    auto_import_native = bool(body.get("import_unknown", False))
+                    panels_json = db.get("__CONFIG_PANELS__")
+                    panels = json.loads(panels_json) if panels_json else list(DEFAULT_INITIAL_PANELS)
+                    target_panels = [p for p in panels if p.get("id") == p_id] if p_id else panels
+
+                    total_users = 0
+                    added_users = 0
+                    updated_users = 0
+                    skipped_shadow = 0
+                    skipped_unknown = 0
+
+                    # Map existing Arvan users
+                    existing_users = db.get_all_full_users()
+                    user_by_pin = {str(u.get("pin")): u for u in existing_users if u.get("pin")}
+
+                    # Fetch users from each panel and synchronize credits
+                    for p in target_panels:
+                        p_pid = p.get("id")
+                        p_type = p.get("type", "").lower()
+                        p_url = p.get("url", "")
+                        p_key = p.get("apiKey", "")
+                        p_sub = p.get("subBaseUrl", "")
+
+                        rem_users = []
+                        sync_error_msg = None
+                        try:
+                            if is_guard_protocol_type(p_type):
+                                g_url, g_headers, g_sub, _ = get_guard_panel_connection(panel=p)
+                                raw_gg = fetch_goguard_raw_items(g_url, raise_on_error=True, auth_headers=g_headers)
+                                rem_users = []
+                                for it in raw_gg:
+                                    uname = it.get("username") or ""
+                                    sub_link = it.get("subscription_link") or ""
+                                    if sub_link and sub_link.startswith("/") and g_sub:
+                                        sub_link = g_sub.rstrip("/") + sub_link
+                                    elif not sub_link and it.get("access_key") and g_sub:
+                                        sub_link = f"{g_sub.rstrip('/')}/access/{it['access_key']}"
+                                    is_enabled = pqs.parse_goguard_enabled(it)
+                                    rem_users.append({
+                                        "name": uname,
+                                        "username": uname,
+                                        "subUrl": sub_link,
+                                        "data_limit": int(it.get("limit_usage") or 0),
+                                        "used_traffic": int(it.get("total_usage") or 0),
+                                        "expire": int(it.get("limit_expire") or 0),
+                                        "note": it.get("note") or "",
+                                        "enabled": is_enabled,
+                                        "status": "active" if is_enabled else "disabled",
+                                        "panelType": p_type,
+                                    })
+                            elif "pasarguard" in p_type or "marzban" in p_type:
+                                rem_users = fetch_pasarguard_remote_users(p, raise_on_error=True)
+                            elif "3x" in p_type or p_type == "3xui":
+                                xui_db_path = "/etc/x-ui/x-ui.db"
+                                if os.path.exists(xui_db_path):
+                                    with sqlite3.connect(xui_db_path, timeout=5) as conn:
+                                        cur = conn.cursor()
+                                        traffic_map = {}
+                                        cur.execute("SELECT email, up, down, total, expiry_time, enable FROM client_traffics")
+                                        for em, up, down, tot, exp_ms, en in cur.fetchall():
+                                            if em:
+                                                traffic_map[em.lower()] = {
+                                                    "used": (up or 0) + (down or 0),
+                                                    "total": tot or 0,
+                                                    "expire": (exp_ms // 1000) if (exp_ms and exp_ms > 0) else 0,
+                                                    "enable": bool(en)
+                                                }
+                                        cur.execute("SELECT id, settings FROM inbounds")
+                                        for inb_id, inb_settings_raw in cur.fetchall():
+                                            if inb_settings_raw:
+                                                try:
+                                                    inb_cfg = json.loads(inb_settings_raw)
+                                                    for c in inb_cfg.get("clients", []):
+                                                        c_email = (c.get("email") or "").strip()
+                                                        if not c_email:
+                                                            continue
+                                                        c_sub_id = c.get("subId") or c.get("id") or ""
+                                                        sub_link = p_sub.replace("{subId}", c_sub_id) if (p_sub and "{subId}" in p_sub) else f"https://85.202.207.115:2016/xx11fs28c0ea3gr5/{c_sub_id}"
+                                                        t_info = traffic_map.get(c_email.lower(), {})
+                                                        d_limit = t_info.get("total") or int(c.get("totalGB", 0) or 0)
+                                                        u_traf = t_info.get("used", 0)
+                                                        c_exp = t_info.get("expire") or (int(c.get("expiryTime", 0)) // 1000 if c.get("expiryTime") else 0)
+                                                        rem_users.append({
+                                                            "name": c_email,
+                                                            "username": c_email,
+                                                            "subId": c_sub_id,
+                                                            "subUrl": sub_link,
+                                                            "comment": c.get("comment") or "",
+                                                            "data_limit": d_limit,
+                                                            "used_traffic": u_traf,
+                                                            "expire": c_exp,
+                                                            "status": "active" if c.get("enable", True) else "disabled",
+                                                            "panelType": "3xui"
+                                                        })
+                                                except Exception:
+                                                    pass
+                        except Exception as p_sync_e:
+                            sync_error_msg = str(p_sync_e)
+                            logging.warning(f"Panel sync error for {p_pid}: {p_sync_e}")
+
+                        if sync_error_msg:
+                            p["lastSync"] = int(time.time())
+                            p["lastSyncStatus"] = "error"
+                            p["lastSyncMessage"] = f"خطا در همگام‌سازی: {sync_error_msg}"
+                            continue
+
+                        # Always deduplicate remote users per panel (e.g. 3X-UI multi-inbound duplicates)
+                        rem_users = dedupe_remote_users(rem_users)
+
+                        p["userCount"] = len(rem_users)
+                        p["lastSync"] = int(time.time())
+                        p["lastSyncStatus"] = "success"
+                        p["lastSyncMessage"] = f"همگام‌سازی موفق ({len(rem_users)} کاربر)"
+                        total_users += len(rem_users)
+
+                        # Match or (when explicitly opted in for genuine native users) import each remote user
+                        for ru in rem_users:
+                            r_uname = (ru.get("username") or ru.get("name") or "").strip()
+                            r_note = (ru.get("note") or "").strip()
+                            r_limit = int(ru.get("data_limit") or 0)
+                            r_expire = int(ru.get("expire") or 0)
+                            r_used = int(ru.get("used_traffic") or 0)
+
+                            matched_arvan_user = match_remote_user_to_arvan(ru, p_pid, user_by_pin)
+
+                            if matched_arvan_user:
+                                changed = False
+                                if r_limit > 0 and "traffic_total_bytes" not in matched_arvan_user:
+                                    matched_arvan_user["traffic_total_bytes"] = r_limit
+                                    changed = True
+                                if r_expire > 1000000000 and not matched_arvan_user.get("expires_at"):
+                                    matched_arvan_user["expires_at"] = r_expire
+                                    changed = True
+                                if r_used > 0:
+                                    t_tot = matched_arvan_user.get("traffic_total_bytes", 0) or 0
+                                    if t_tot > 0:
+                                        matched_arvan_user["traffic_remaining_bytes"] = max(0, t_tot - r_used)
+                                        changed = True
+
+                                # Link panel mapping if missing so future syncs match in Tier 1
+                                maps = matched_arvan_user.get("remote_panel_mappings")
+                                if not isinstance(maps, dict):
+                                    maps = {}
+                                    matched_arvan_user["remote_panel_mappings"] = maps
+                                if p_pid not in maps and r_uname:
+                                    maps[p_pid] = {
+                                        "username": r_uname,
+                                        "subUrl": ru.get("subUrl") or "",
+                                        "panelType": p_type
+                                    }
+                                    changed = True
+
+                                m_pin = matched_arvan_user.get("pin")
+                                if changed and m_pin:
+                                    updated_users += 1
+                                    db.put(m_pin, json.dumps(matched_arvan_user, ensure_ascii=False))
+                            else:
+                                # NEVER auto-create Arvan users from AsanVPN shadow usernames (*_xxxxxx, user_xxxxxx, etc.)
+                                if is_shadow_panel_username(r_uname, f"{ru.get('comment') or ''} {r_note}"):
+                                    skipped_shadow += 1
+                                    continue
+                                if not auto_import_native:
+                                    skipped_unknown += 1
+                                    continue
+
+                                explicit_pins = [p_cand for p_cand in re.findall(r'(?<!\d)(\d{8,10})(?!\d)', f"{r_note} {r_uname}") if p_cand not in user_by_pin]
+                                new_pin = explicit_pins[0] if explicit_pins else generate_secure_10digit_pin(lambda p_chk: db.get(p_chk) is not None)
+                                new_u = {
+                                    "pin": new_pin,
+                                    "name": r_uname,
+                                    "created_at": int(time.time()),
+                                    "expires_at": r_expire if r_expire > 1000000000 else int(time.time()) + (30 * 86400),
+                                    "traffic_total_bytes": r_limit,
+                                    "traffic_remaining_bytes": max(0, r_limit - r_used) if r_limit > 0 else -1,
+                                    "active": ru.get("status") != "disabled",
+                                    "panel_ids": [p_pid],
+                                    "remote_panel_mappings": {
+                                        p_pid: {
+                                            "username": r_uname,
+                                            "subUrl": ru.get("subUrl") or "",
+                                            "panelType": p_type
+                                        }
+                                    }
+                                }
+                                user_by_pin[new_pin] = new_u
+                                db.put(new_pin, json.dumps(new_u, ensure_ascii=False))
+                                added_users += 1
+
+                    db.put("__CONFIG_PANELS__", json.dumps(panels, ensure_ascii=False))
+                    db.dump_to_backup_file()
+
+                    # Dispatch full uniform cross-panel push in dedicated background thread for sub-second HTTP response
+                    # If syncing a SolidLayer panel (or explicit provision_missing), auto-create missing accounts for assigned users
+                    provision_missing = bool(body.get("provision_missing", False))
+                    solidlayer_pids = [
+                        p.get("id") for p in target_panels
+                        if p.get("id") and str(p.get("type") or "").lower() == "solidlayer"
+                    ]
+                    def run_full_cross_push():
+                        c_cnt = 0
+                        for u_pin, u_obj in list(user_by_pin.items()):
+                            if is_foreign_shadow_name(u_obj.get("name") or "", u_pin):
+                                logging.warning(f"[SyncPanels] Skipping cross-sync for foreign shadow record {u_pin} ({u_obj.get('name')})")
+                                continue
+                            try:
+                                eff_pids = get_effective_panel_ids_for_user(u_obj, panels)
+                                u_maps = u_obj.get("remote_panel_mappings") or {}
+                                u_dmaps = u_obj.get("disabled_panel_mappings") or {}
+                                need_sl_create = any(
+                                    spid in eff_pids and spid not in u_maps and spid not in u_dmaps
+                                    for spid in solidlayer_pids
+                                )
+                                allow_c = provision_missing or need_sl_create
+                                if p_id and solidlayer_pids and p_id in solidlayer_pids and not provision_missing:
+                                    synced_u = sync_user_to_panels(u_obj, target_panel_ids=[p_id], allow_create=allow_c)
+                                else:
+                                    synced_u = sync_user_to_panels(u_obj, allow_create=allow_c)
+                                db.put(u_pin, json.dumps(synced_u, ensure_ascii=False))
+                                c_cnt += 1
+                            except Exception as s_err:
+                                logging.warning(f"Background cross-sync error for {u_pin}: {s_err}")
+                        run_traffic_sync_cycle()
+                        logging.info(f"[SyncPanels] Finished background cross-sync for {c_cnt} users.")
+
+                    threading.Thread(target=run_full_cross_push, daemon=True).start()
+
+                    return self.send_json(200, {
+                        "success": True,
+                        "total": total_users,
+                        "totalAdded": added_users,
+                        "totalUpdated": updated_users,
+                        "skippedShadow": skipped_shadow,
+                        "skippedUnknown": skipped_unknown,
+                        "crossSynced": len(user_by_pin),
+                        "message": "همگام‌سازی پنل‌ها با موفقیت انجام شد و به‌روزرسانی اعتبارات در پس‌زمینه آغاز گردید."
+                    })
+                finally:
+                    _SYNC_PANELS_LOCK.release()
+
+            # ADMIN: Configure Sampling Telemetry
+            if path == "/api/v1/admin/telemetry/config":
+                cfg = get_telemetry_config()
+                if "enabled" in body:
+                    cfg["enabled"] = bool(body["enabled"])
+                if "sample_percent" in body:
+                    cfg["sample_percent"] = max(0, min(100, safe_int(body["sample_percent"], 25)))
+                if "min_interval_sec" in body:
+                    cfg["min_interval_sec"] = max(60, min(86400, safe_int(body["min_interval_sec"], 1800)))
+                db.put("__CONFIG_TELEMETRY__", json.dumps(cfg, ensure_ascii=False))
+                return self.send_json(200, {"success": True, "telemetry_config": cfg})
+
+            # ADMIN: Update App Version & Force/Optional Settings
+            if path in ["/api/v1/admin/config/update", "/api/v1/admin/app/version"]:
+                existing_raw = db.get("__CONFIG_APP_UPDATE__")
+                cfg = {}
+                if existing_raw:
+                    try:
+                        cfg = json.loads(existing_raw)
+                    except Exception:
+                        cfg = {}
+                if "versionName" in body and str(body["versionName"]).strip():
+                    cfg["versionName"] = str(body["versionName"]).strip()
+                if "versionCode" in body:
+                    try:
+                        cfg["versionCode"] = int(body["versionCode"])
+                    except Exception:
+                        pass
+                if "forceUpdate" in body:
+                    cfg["forceUpdate"] = bool(body["forceUpdate"])
+                if "releaseNotes" in body and str(body["releaseNotes"]).strip():
+                    cfg["releaseNotes"] = str(body["releaseNotes"]).strip()
+
+                db.put("__CONFIG_APP_UPDATE__", json.dumps(cfg, ensure_ascii=False))
+                updated_info = get_app_update_info()
                 return self.send_json(200, {
                     "success": True,
-                    "message": "عملیات همگام‌سازی ترافیک و سرورها در پس‌زمینه آغاز گردید."
+                    "message": "تنظیمات نسخه و آپدیت با موفقیت ذخیره شد.",
+                    "config": updated_info
                 })
 
         # CLIENT: Lockout status check
-        if path == "/api/v1/check_lockout":
+        if path in ["/api/v1/check_lockout", "/api/v1/check-lockout"]:
             pin = str(body.get("pin", "")).strip()
             device_id = str(body.get("device_id", "")).strip()
+
+            is_valid_sig, sig_err = verify_client_signature(pin, self.headers)
+            if not is_valid_sig:
+                return self.send_json(403, {
+                    "status": "forbidden",
+                    "server_time": int(time.time()),
+                    "message_fa": sig_err or "امضای امنیتی درخواست نامعتبر است."
+                })
+
             forwarded = self.headers.get("X-Forwarded-For") or ""
             cf_ip = self.headers.get("CF-Connecting-IP") or ""
             ar_ip = self.headers.get("AR-Real-IP") or ""
@@ -948,30 +5561,256 @@ class RequestHandler(BaseHTTPRequestHandler):
                 "message_fa": "حساب مسدود است." if is_locked else "حساب فعال است."
             })
 
-        # CLIENT: Connect endpoint (< 2ms instant response)
-        if path == "/api/v1/connect":
-            if not self.is_authenticated_transit():
-                logging.warning(f"Direct unauthenticated connect attempt from {self.client_address[0]} rejected.")
-                return self.send_json(403, {
-                    "error": "Forbidden",
-                    "message": "Direct edge transit authentication required"
-                })
+        # CLIENT: Privacy-safe diagnostic telemetry upload (zero PIN/IP/UUID/raw-link stored)
+        if path == "/api/v1/telemetry/logs":
+            cohort_id = re.sub(r'[^a-fA-F0-9]', '', str(body.get("cohort_id") or ""))[:16]
+            if not verify_telemetry_signature(cohort_id, self.headers, body):
+                return self.send_json(403, {"status": "forbidden", "server_time": int(time.time()), "message_fa": "امضای امنیتی گزارش نامعتبر است."})
+            t_cfg = get_telemetry_config()
+            if not t_cfg.get("enabled", True):
+                return self.send_json(200, {"status": "disabled", "telemetry_config": t_cfg})
+            stored = sanitize_and_store_telemetry_report(body)
+            return self.send_json(200, {
+                "status": "ok",
+                "stored_logs": len(stored.get("recent_logs") or []),
+                "telemetry": t_cfg,
+            })
 
+        # CLIENT: Non-lockout lightweight session validity check
+        if path == "/api/v1/session/check":
             pin = str(body.get("pin", "")).strip()
             device_id = str(body.get("device_id", "")).strip()
+            user, devices, max_dev, now = self._evaluate_user_session(pin, device_id, record_brute_force=False)
+            if user is None:
+                return
+            return self.send_json(200, {
+                "status": "valid",
+                "server_time": now,
+                "user_info": self._build_user_info(pin, user, devices, max_dev, now),
+                "telemetry": get_telemetry_config(),
+            })
 
-            forwarded = self.headers.get("X-Forwarded-For") or ""
-            cf_ip = self.headers.get("CF-Connecting-IP") or ""
-            ar_ip = self.headers.get("AR-Real-IP") or ""
-            client_ip = cf_ip or ar_ip or (forwarded.split(",")[0].strip() if forwarded else "") or self.client_address[0]
-            ip_subnet = get_ip_subnet(client_ip)
-            ip_key = f"ip:{ip_subnet}" if ip_subnet else ""
-            dev_key = f"dev:{device_id}" if device_id else ""
+        # CLIENT: Connect endpoint (< 2ms instant response)
+        if path == "/api/v1/connect":
+            pin = str(body.get("pin", "")).strip()
+            device_id = str(body.get("device_id", "")).strip()
+            record_bf = (self.headers.get("X-Session-Check") != "1")
+            user, devices, max_dev, now = self._evaluate_user_session(pin, device_id, record_brute_force=record_bf)
+            if user is None:
+                return
+            total_bytes = int(user.get("traffic_total_bytes", 0) or 0)
 
-            # Check rate limit lockout
+            # Strictly guarantee waterfall priority assignment and sorting based on LIVE __CONFIG_PANELS__
+            panels_raw = db.get("__CONFIG_PANELS__")
+            try:
+                live_panels = json.loads(panels_raw) if panels_raw else DEFAULT_INITIAL_PANELS
+            except Exception:
+                live_panels = DEFAULT_INITIAL_PANELS
+
+            nodes = user.get("cached_nodes") or []
+            user_tier = _normalize_subscription_tier(user)
+            user_panel_ids = get_effective_panel_ids_for_user(user, live_panels)
+            cached_pids = {n.get("panel_id") for n in nodes if n.get("panel_id")}
+            user_maps = user.get("remote_panel_mappings") or {}
+            user_disabled_maps = user.get("disabled_panel_mappings") or {}
+            gg_panel_active = any(
+                p.get("id") == "panel_goguard_default" and p.get("autoSync") is not False
+                for p in live_panels
+            )
+            solidlayer_pids = {
+                p.get("id") for p in live_panels
+                if p.get("id") and str(p.get("type") or "").lower() == "solidlayer" and p.get("autoSync") is not False
+            }
+            missing_assigned = [
+                pid for pid in user_panel_ids
+                if pid != "panel_3xui_default" and (pid not in cached_pids or pid not in user_maps)
+            ]
+            need_gg_provision = (
+                user_tier != "unlimited"
+                and gg_panel_active
+                and ("panel_goguard_default" not in cached_pids or "panel_goguard_default" not in user_maps)
+            )
+            need_sl_provision = bool(user.get("active", True)) and any(
+                pid in solidlayer_pids and (pid not in user_maps or pid not in cached_pids) and pid not in user_disabled_maps
+                for pid in user_panel_ids
+            )
+            if list(user.get("panel_ids") or []) != list(user_panel_ids) or missing_assigned or need_gg_provision or need_sl_provision:
+                try:
+                    user["panel_ids"] = user_panel_ids
+                    sync_targets = list(user_panel_ids)
+                    if need_gg_provision and "panel_goguard_default" not in sync_targets:
+                        sync_targets.append("panel_goguard_default")
+                    user = sync_user_to_panels(user, target_panel_ids=sync_targets, allow_create=(need_gg_provision or need_sl_provision))
+                    db.put(pin, json.dumps(user, ensure_ascii=False))
+                except Exception as tier_sync_e:
+                    logging.warning(f"On-demand panel sync error for {pin}: {tier_sync_e}")
+                nodes = user.get("cached_nodes") or []
+
+            panel_prio_map = {}
+            panel_name_map = {}
+            for p in live_panels:
+                pid = p.get("id")
+                if pid:
+                    panel_prio_map[pid] = int(p.get("priority", 1))
+                    panel_name_map[pid] = p.get("name")
+
+            assigned_healthy_exists = any(
+                (p_id in panel_prio_map and not is_panel_degraded(p_id, now))
+                for p_id in (user_panel_ids or panel_prio_map.keys())
+            )
+            if assigned_healthy_exists:
+                for p_id in list(panel_prio_map.keys()):
+                    if is_panel_degraded(p_id, now):
+                        panel_prio_map[p_id] = int(panel_prio_map[p_id]) + 10
+
+            def get_node_live_info(n):
+                pid = n.get("panel_id")
+                raw_l = (n.get("raw_link") or "").lower()
+                srv = (n.get("server") or "").lower()
+                rem = (n.get("remark") or "").lower()
+                p_name = (n.get("panel_name") or "").lower()
+
+                if not pid or pid == "custom_panel" or pid not in panel_prio_map:
+                    if any(k in raw_l for k in ["gridpointgo.com", "solidlayerco.com", "hyperlinklt.com", "hyperlinkbt.com"]) or "solidlayer" in p_name or "hyperlinklt" in srv or "hyperlinkbt" in srv:
+                        pid = "panel_solidlayer_default"
+                    elif any(k in raw_l for k in ["bertly.top", "erfjab.com", "fadaei.top", "sudopen.org"]) or "goguard" in p_name or "go guard" in p_name:
+                        pid = "panel_goguard_default"
+                    elif "85.202.207.115" in srv or "fastly" in rem or "3x" in p_name:
+                        pid = "panel_3xui_default"
+                    elif "94.183.166.44" in srv or "94.139.179.53" in srv or "farsistar" in raw_l or "apple" in p_name:
+                        pid = "panel_pasarguard_applemarket"
+                    elif "trafficfast" in raw_l or "darklink" in raw_l or "pasarguard" in p_name:
+                        pid = "panel_pasarguard_default"
+                    else:
+                        pid = "panel_3xui_default"
+
+                prio = panel_prio_map.get(pid, int(n.get("panel_priority", 2)))
+                name = panel_name_map.get(pid, n.get("panel_name") or "سرور")
+                return pid, name, prio
+
+            # Only include 3X-UI live nodes IF 3X-UI is in user's assigned panel_ids (or if no restriction)
+            should_include_3xui = (not user_panel_ids) or ("panel_3xui_default" in user_panel_ids)
+            if should_include_3xui:
+                try:
+                    live_3xui = get_live_3xui_nodes_for_user(user)
+                    if not live_3xui:
+                        user = sync_user_to_panels(user, target_panel_ids=["panel_3xui_default"], allow_create=True)
+                        db.put(pin, json.dumps(user, ensure_ascii=False))
+                        live_3xui = get_live_3xui_nodes_for_user(user)
+                    if live_3xui:
+                        nodes = [n for n in nodes if n.get("panel_id") != "panel_3xui_default" and not ("85.202.207.115" in (n.get("server") or "") or "188.121.110.232" in (n.get("server") or ""))]
+                        nodes = live_3xui + nodes
+                except Exception as e3:
+                    logging.warning(f"Error merging live 3X-UI nodes: {e3}")
+            else:
+                # User is NOT assigned 3X-UI; strip all 3X-UI nodes
+                nodes = [n for n in nodes if n.get("panel_id") != "panel_3xui_default" and not ("85.202.207.115" in (n.get("server") or "") or "188.121.110.232" in (n.get("server") or ""))]
+
+            for n in nodes:
+                pid, pname, prio = get_node_live_info(n)
+                n["panel_id"] = pid
+                n["panel_name"] = pname
+                n["panel_priority"] = prio
+
+            # Strictly filter to user's assigned panels
+            if user_panel_ids:
+                nodes = [n for n in nodes if n.get("panel_id") in user_panel_ids]
+
+            # If nodes empty (e.g. freshly created or panel assignment changed), sync on the fly!
+            if not nodes:
+                try:
+                    user = sync_user_to_panels(user)
+                    db.put(pin, json.dumps(user, ensure_ascii=False))
+                    all_c = user.get("cached_nodes") or []
+                    for n in all_c:
+                        pid, pname, prio = get_node_live_info(n)
+                        n["panel_id"] = pid
+                        n["panel_name"] = pname
+                        n["panel_priority"] = prio
+                    if user_panel_ids:
+                        nodes = [n for n in all_c if n.get("panel_id") in user_panel_ids]
+                    else:
+                        nodes = all_c
+                except Exception as on_demand_e:
+                    logging.warning(f"On-demand sync error for {pin}: {on_demand_e}")
+
+            # Sort strictly by panel_priority (lowest number = top priority)
+            nodes = sorted(nodes, key=lambda x: int(x.get("panel_priority", 99)))
+            gemini_guard_nodes = build_gemini_guard_nodes_for_user(user, nodes, user_panel_ids)
+
+            return self.send_json(200, {
+                "status": "success",
+                "server_time": now,
+                "user_info": self._build_user_info(pin, user, devices, max_dev, now),
+                "nodes": nodes,
+                "gemini_guard_nodes": gemini_guard_nodes,
+                "warp_config": get_or_register_warp_profile(),
+                "telemetry": get_telemetry_config(),
+            })
+
+        self.send_json(404, {"error": "Not Found", "path": path})
+
+    def _delete_user_by_pin(self, pin: str):
+        raw_user = db.get(pin)
+        u_del = None
+        if raw_user:
+            try:
+                u_del = json.loads(raw_user)
+            except Exception:
+                pass
+        try:
+            delete_user_from_panels(pin, u_del)
+        except Exception as e:
+            logging.warning(f"Error during panel user deletion: {e}")
+        db.delete(pin)
+
+    def _get_rate_limit_keys(self, device_id: str):
+        forwarded = self.headers.get("X-Forwarded-For") or ""
+        cf_ip = self.headers.get("CF-Connecting-IP") or ""
+        ar_ip = self.headers.get("AR-Real-IP") or ""
+        client_ip = cf_ip or ar_ip or (forwarded.split(",")[0].strip() if forwarded else "") or self.client_address[0]
+        ip_subnet = get_ip_subnet(client_ip)
+        ip_key = f"ip:{ip_subnet}" if ip_subnet else ""
+        dev_key = f"dev:{device_id}" if device_id else ""
+        return ip_key, dev_key
+
+    def _build_user_info(self, pin: str, user: dict, devices: list, max_dev: int, now: int) -> dict:
+        total_raw = int(user.get("traffic_total_bytes", 0) or 0)
+        days_left = max(0, (user["expires_at"] - now) // 86400) if user.get("expires_at") else "نامحدود"
+        remaining_bytes = user.get("traffic_remaining_bytes")
+        if remaining_bytes is None or (total_raw <= 0 and remaining_bytes == 0):
+            remaining_bytes = -1
+        total_bytes = user.get("traffic_total_bytes", 26843545600)
+        return {
+            "name": user.get("name") or "کاربر گرامی",
+            "days_left": days_left,
+            "traffic_remaining_bytes": remaining_bytes,
+            "traffic_total_bytes": total_bytes,
+            "max_devices": max_dev,
+            "active_devices_count": len(devices),
+            "subscription_tier": _normalize_subscription_tier(user),
+            "support_phone": SUPPORT_PHONE,
+            "support_telegram": SUPPORT_TELEGRAM,
+            "is_admin": pin in ["22858950", "Arman4237340"],
+        }
+
+    def _evaluate_user_session(self, pin: str, device_id: str, record_brute_force: bool = True):
+        is_valid_sig, sig_err = verify_client_signature(pin, self.headers)
+        if not is_valid_sig:
+            self.send_json(403, {
+                "status": "forbidden",
+                "server_time": int(time.time()),
+                "message_fa": sig_err or "امضای امنیتی درخواست نامعتبر است.",
+                "support_phone": SUPPORT_PHONE,
+                "support_telegram": SUPPORT_TELEGRAM
+            })
+            return None, None, None, None
+
+        ip_key, dev_key = self._get_rate_limit_keys(device_id)
+        if record_brute_force:
             is_locked, rem_sec = check_rate_limit(ip_key, dev_key)
             if is_locked:
-                return self.send_json(429, {
+                self.send_json(429, {
                     "status": "rate_limited",
                     "message_fa": f"تعداد تلاش‌های ناموفق بیش از ۳ بار بوده است. لطفاً {max(1, rem_sec // 60)} دقیقه دیگر تلاش کنید.",
                     "retry_after_seconds": rem_sec,
@@ -979,11 +5818,13 @@ class RequestHandler(BaseHTTPRequestHandler):
                     "support_phone": SUPPORT_PHONE,
                     "support_telegram": SUPPORT_TELEGRAM
                 })
+                return None, None, None, None
 
-            if not is_valid_pin_format(pin):
+        if not is_valid_pin_format(pin):
+            if record_brute_force:
                 locked, rem_sec, rem_attempts = record_failed_attempt(ip_key, dev_key)
                 if locked:
-                    return self.send_json(429, {
+                    self.send_json(429, {
                         "status": "rate_limited",
                         "message_fa": "تعداد تلاش‌های ناموفق به ۳ بار رسید. ورود به مدت ۳۰ دقیقه مسدود شد.",
                         "retry_after_seconds": 1800,
@@ -991,19 +5832,29 @@ class RequestHandler(BaseHTTPRequestHandler):
                         "support_phone": SUPPORT_PHONE,
                         "support_telegram": SUPPORT_TELEGRAM
                     })
-                return self.send_json(403, {
+                    return None, None, None, None
+                self.send_json(403, {
                     "status": "invalid_pin",
                     "message_fa": f"کد اشتراک باید ۱۰ رقم (یا ۸ رقم برای کدهای قدیمی) باشد. ({rem_attempts} فرصت باقی مانده)",
                     "remaining_attempts": rem_attempts,
                     "support_phone": SUPPORT_PHONE,
                     "support_telegram": SUPPORT_TELEGRAM
                 })
+            else:
+                self.send_json(403, {
+                    "status": "invalid_pin",
+                    "message_fa": "کد اشتراک یافت نشد یا معتبر نمی‌باشد.",
+                    "support_phone": SUPPORT_PHONE,
+                    "support_telegram": SUPPORT_TELEGRAM
+                })
+            return None, None, None, None
 
-            raw_user = db.get(pin)
-            if not raw_user:
+        raw_user = db.get(pin)
+        if not raw_user:
+            if record_brute_force:
                 locked, rem_sec, rem_attempts = record_failed_attempt(ip_key, dev_key)
                 if locked:
-                    return self.send_json(429, {
+                    self.send_json(429, {
                         "status": "rate_limited",
                         "message_fa": "تعداد تلاش‌های ناموفق به ۳ بار رسید. ورود به مدت ۳۰ دقیقه مسدود شد.",
                         "retry_after_seconds": 1800,
@@ -1011,89 +5862,83 @@ class RequestHandler(BaseHTTPRequestHandler):
                         "support_phone": SUPPORT_PHONE,
                         "support_telegram": SUPPORT_TELEGRAM
                     })
-                return self.send_json(403, {
+                    return None, None, None, None
+                self.send_json(403, {
                     "status": "invalid_pin",
                     "message_fa": f"کد اشتراک یافت نشد یا معتبر نمی‌باشد. ({rem_attempts} فرصت باقی مانده)",
                     "remaining_attempts": rem_attempts,
                     "support_phone": SUPPORT_PHONE,
                     "support_telegram": SUPPORT_TELEGRAM
                 })
+            else:
+                self.send_json(403, {
+                    "status": "invalid_pin",
+                    "message_fa": "کد اشتراک یافت نشد یا معتبر نمی‌باشد.",
+                    "support_phone": SUPPORT_PHONE,
+                    "support_telegram": SUPPORT_TELEGRAM
+                })
+            return None, None, None, None
 
-            # Valid credentials - clear rate limit
+        if record_brute_force:
             clear_rate_limit(ip_key, dev_key)
 
-            user = json.loads(raw_user)
-            now = int(time.time())
+        user = json.loads(raw_user)
+        now = int(time.time())
 
-            if user.get("active") is False:
-                return self.send_json(403, {
-                    "status": "disabled",
-                    "message_fa": "اشتراک شما غیرفعال شده است.",
-                    "support_phone": SUPPORT_PHONE,
-                    "support_telegram": SUPPORT_TELEGRAM
-                })
-
-            if user.get("expires_at") and user["expires_at"] > 0 and user["expires_at"] < now:
-                return self.send_json(403, {
-                    "status": "expired",
-                    "message_fa": "اعتبار زمانی اشتراک شما به پایان رسیده است.",
-                    "support_phone": SUPPORT_PHONE,
-                    "support_telegram": SUPPORT_TELEGRAM
-                })
-
-            # Traffic exhaustion check
-            rem_bytes = user.get("traffic_remaining_bytes")
-            if rem_bytes is not None and rem_bytes != -1 and rem_bytes <= 0:
-                return self.send_json(403, {
-                    "status": "traffic_exhausted",
-                    "message_fa": "حجم ترافیک اشتراک شما به پایان رسیده است. جهت شارژ مجدد با پشتیبانی تماس بگیرید.",
-                    "support_phone": SUPPORT_PHONE,
-                    "support_telegram": SUPPORT_TELEGRAM
-                })
-
-            # Device lock check
-            max_dev = int(user.get("max_devices", 1) or 1)
-            devices = user.get("devices") or ([] if not user.get("device_id") else [user.get("device_id")])
-            if device_id:
-                if device_id not in devices:
-                    if len(devices) >= max_dev:
-                        return self.send_json(403, {
-                            "status": "device_locked",
-                            "message_fa": f"این اشتراک روی دستگاه دیگری فعال است (حداکثر {max_dev} دستگاه).",
-                            "support_phone": SUPPORT_PHONE,
-                            "support_telegram": SUPPORT_TELEGRAM
-                        })
-                    devices.append(device_id)
-                    user["devices"] = devices
-                    user["device_id"] = devices[0]
-                    db.put(pin, json.dumps(user, ensure_ascii=False))
-
-            nodes = user.get("cached_nodes") or []
-            days_left = max(0, (user["expires_at"] - now) // 86400) if user.get("expires_at") else "نامحدود"
-            remaining_bytes = user.get("traffic_remaining_bytes", 26843545600)
-            total_bytes = user.get("traffic_total_bytes", 26843545600)
-
-            return self.send_json(200, {
-                "status": "success",
-                "user_info": {
-                    "name": user.get("name") or "کاربر گرامی",
-                    "days_left": days_left,
-                    "traffic_remaining_bytes": remaining_bytes,
-                    "traffic_total_bytes": total_bytes,
-                    "max_devices": max_dev,
-                    "active_devices_count": len(devices),
-                    "support_phone": SUPPORT_PHONE,
-                    "support_telegram": SUPPORT_TELEGRAM,
-                    "is_admin": pin in ["22858950", "Arman4237340"]
-                },
-                "nodes": nodes
+        if user.get("expires_at") and user["expires_at"] > 0 and user["expires_at"] < now:
+            self.send_json(403, {
+                "status": "expired",
+                "message_fa": "مدت زمان (روزهای) اشتراک شما به پایان رسیده و اشتراک غیرفعال شده است. لطفاً برای خرید یا تمدید از ربات تلگرام اقدام کنید.",
+                "support_phone": SUPPORT_PHONE,
+                "support_telegram": SUPPORT_TELEGRAM
             })
+            return None, None, None, None
 
-        self.send_json(404, {"error": "Not Found", "path": path})
+        total_bytes = int(user.get("traffic_total_bytes", 0) or 0)
+        rem_bytes = user.get("traffic_remaining_bytes")
+        if total_bytes > 0 and rem_bytes is not None and rem_bytes != -1 and rem_bytes <= 0:
+            self.send_json(403, {
+                "status": "traffic_exhausted",
+                "message_fa": "حجم اینترنت اشتراک شما به پایان رسیده و اشتراک غیرفعال شده است. لطفاً برای خرید حجم یا اشتراک جدید به ربات تلگرام مراجعه کنید.",
+                "support_phone": SUPPORT_PHONE,
+                "support_telegram": SUPPORT_TELEGRAM
+            })
+            return None, None, None, None
+
+        if user.get("active") is False:
+            self.send_json(403, {
+                "status": "disabled",
+                "message_fa": "اشتراک شما توسط مدیر غیرفعال شده است.",
+                "support_phone": SUPPORT_PHONE,
+                "support_telegram": SUPPORT_TELEGRAM
+            })
+            return None, None, None, None
+
+        allowed, max_dev, dev_mutated = reconcile_user_devices(user, device_id, now)
+        devices = user.get("devices") or []
+        if dev_mutated:
+            db.put(pin, json.dumps(user, ensure_ascii=False))
+        if not allowed:
+            self.send_json(403, {
+                "status": "device_locked",
+                "message_fa": f"این اشتراک روی دستگاه دیگری فعال است (حداکثر {max_dev} دستگاه).",
+                "support_phone": SUPPORT_PHONE,
+                "support_telegram": SUPPORT_TELEGRAM
+            })
+            return None, None, None, None
+
+        return user, devices, max_dev, now
 
     def do_DELETE(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
+        if path == "/api/v1/admin/telemetry/logs":
+            if not self.check_admin_auth():
+                return self.send_json(401, {"error": "Unauthorized", "message": "رمز عبور یا توکن مدیریت نامعتبر است"})
+            with _TELEMETRY_LOCK:
+                _PANEL_HEALTH_STATE.clear()
+                db.put("__TELEMETRY_LOGS__", "[]")
+            return self.send_json(200, {"success": True, "message": "گزارش‌های تشخیصی با موفقیت پاک شدند."})
         if path == "/api/v1/admin/user":
             if not self.check_admin_auth():
                 return self.send_json(401, {"error": "Unauthorized", "message": "رمز عبور یا توکن مدیریت نامعتبر است"})
@@ -1102,11 +5947,128 @@ class RequestHandler(BaseHTTPRequestHandler):
             if not pin:
                 body = self.read_json_body()
                 pin = body.get("pin", "")
+            pin = str(pin).strip()
             if pin:
-                db.delete(pin)
+                self._delete_user_by_pin(pin)
                 return self.send_json(200, {"success": True, "message": f"کاربر {pin} با موفقیت حذف گردید."})
             return self.send_json(400, {"error": "Missing PIN"})
         self.send_json(404, {"error": "Not Found"})
+
+
+_WARP_CACHE_LOCK = threading.Lock()
+_WARP_TTL_SECONDS = 7 * 86400
+
+def get_or_register_warp_profile():
+    """
+    Returns a cached or freshly registered free Cloudflare WARP WireGuard profile
+    for client-side Gemini routing (`dialerProxy -> warp-gemini`).
+    """
+    now = int(time.time())
+    try:
+        raw = db.get("__CONFIG_WARP__")
+        if raw:
+            cached = json.loads(raw)
+            if (
+                isinstance(cached, dict)
+                and cached.get("secretKey")
+                and cached.get("publicKey")
+                and (now - int(cached.get("created_at", 0))) < _WARP_TTL_SECONDS
+            ):
+                return {
+                    "secretKey": cached["secretKey"],
+                    "publicKey": cached["publicKey"],
+                    "address": cached.get("address", "172.16.0.2/32"),
+                    "endpoint": cached.get("endpoint", "162.159.192.1:2408"),
+                    "mtu": int(cached.get("mtu", 1280)),
+                }
+    except Exception as e:
+        logging.warning(f"WARP cache read error: {e}")
+
+    with _WARP_CACHE_LOCK:
+        try:
+            raw2 = db.get("__CONFIG_WARP__")
+            if raw2:
+                cached2 = json.loads(raw2)
+                if (
+                    isinstance(cached2, dict)
+                    and cached2.get("secretKey")
+                    and cached2.get("publicKey")
+                    and (now - int(cached2.get("created_at", 0))) < _WARP_TTL_SECONDS
+                ):
+                    return {
+                        "secretKey": cached2["secretKey"],
+                        "publicKey": cached2["publicKey"],
+                        "address": cached2.get("address", "172.16.0.2/32"),
+                        "endpoint": cached2.get("endpoint", "162.159.192.1:2408"),
+                        "mtu": int(cached2.get("mtu", 1280)),
+                    }
+        except Exception:
+            pass
+
+        try:
+            xray_bin = "/usr/local/x-ui/bin/xray-linux-amd64"
+            kp = subprocess.run([xray_bin, "x25519"], capture_output=True, text=True, timeout=8)
+            priv = None
+            pub = None
+            for line in kp.stdout.splitlines():
+                if "Private" in line:
+                    priv = line.split(":", 1)[1].strip()
+                elif ("Public" in line or "Password" in line) and pub is None:
+                    pub = line.split(":", 1)[1].strip()
+            if not priv or not pub:
+                return None
+
+            def _std_b64(s):
+                s = s.replace("-", "+").replace("_", "/")
+                return s + "=" * ((-len(s)) % 4)
+
+            priv_b64 = _std_b64(priv)
+            pub_b64 = _std_b64(pub)
+            tos = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
+            req = urllib.request.Request(
+                "https://api.cloudflareclient.com/v0a2158/reg",
+                data=json.dumps({
+                    "key": pub_b64,
+                    "install_id": "",
+                    "fcm_token": "",
+                    "tos": tos,
+                    "type": "Android",
+                    "locale": "en_US",
+                }).encode("utf-8"),
+                headers={
+                    "Content-Type": "application/json",
+                    "User-Agent": "okhttp/3.12.1",
+                },
+            )
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                reg = json.loads(resp.read().decode("utf-8"))
+            cfg_block = reg.get("config", {})
+            peers = cfg_block.get("peers") or []
+            v4_addr = (cfg_block.get("interface") or {}).get("addresses", {}).get("v4", "172.16.0.2")
+            peer_pub = peers[0].get("public_key") if peers else None
+            if not peer_pub:
+                return None
+
+            profile = {
+                "secretKey": priv_b64,
+                "publicKey": peer_pub,
+                "address": f"{v4_addr}/32",
+                "endpoint": "162.159.192.1:2408",
+                "mtu": 1280,
+                "created_at": now,
+            }
+            db.put("__CONFIG_WARP__", json.dumps(profile))
+            logging.info(f"[WARP] Registered & cached free WARP profile ({profile['address']})")
+            return {
+                "secretKey": profile["secretKey"],
+                "publicKey": profile["publicKey"],
+                "address": profile["address"],
+                "endpoint": profile["endpoint"],
+                "mtu": profile["mtu"],
+            }
+        except Exception as e:
+            logging.warning(f"WARP registration failed: {e}")
+            return None
 
 
 def run():

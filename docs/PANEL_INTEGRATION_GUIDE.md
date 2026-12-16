@@ -1,64 +1,50 @@
-# 🌐 AsanVPN Panel Integration & Migration Guide
+# 🌐 راهنمای اتصال پنل‌ها و مهاجرت سریع در AsanVPN
 
-AsanVPN was built specifically so you can switch between **3X-UI, Marzban, PasarGuard, and Hiddify** behind the scenes without your customers ever needing to re-copy links, re-configure their phones, or change their 4-digit PIN.
+آسان وی‌پی‌ان به‌گونه‌ای طراحی شده است که بتوانید در پشت صحنه بین پنل‌های **3X-UI، Marzban، PasarGuard، GoGuard و Hiddify** جابه‌جا شوید یا دامنه را تغییر دهید، بدون آنکه کاربران نیاز به کپی مجدد لینک‌ها یا تغییر پین خود داشته باشند.
 
 ---
 
-## 1. Supported Panel APIs & Subscription Formats
+## ۱. پنل‌ها و فرمت‌های اشتراک پشتیبانی‌شده
 
-| Panel | Auth / API Type | Subscription URL Format | Supported Protocols |
+| پنل | نوع احراز هویت / API | فرمت آدرس اشتراک | پروتکل‌های پشتیبانی‌شده |
 |---|---|---|---|
-| **3X-UI / X-UI** (Sanaei / Alireza) | Session Cookie (`/login`) | `https://panel.domain/sub/{subId}` | VLESS, VMess, Trojan, Reality, Shadowsocks |
-| **Marzban** | Bearer Token (`/api/admin/token`) | `https://panel.domain/sub/{token}` | VLESS, VMess, Trojan, Shadowsocks |
-| **PasarGuard** | REST API & Sub Token | `https://panel.domain/sub/{token}` | VLESS, Reality, Trojan |
-| **Hiddify** | Admin Secret & Sub Path | `https://panel.domain/{proxy-path}/{token}/` | VLESS, VMess, Trojan, Reality, Hysteria2 |
-| **Raw / Generic** | Direct HTTP(S) | Any valid subscription link | Any Base64 or standard URI stream |
+| **3X-UI / X-UI** (ثنایی / علیرضا) | کوکی نشست (`/login`) | `https://panel.domain/sub/{subId}` | VLESS, VMess, Trojan, Reality, Shadowsocks |
+| **Marzban** | توکن Bearer (`/api/admin/token`) | `https://panel.domain/sub/{token}` | VLESS, VMess, Trojan, Shadowsocks |
+| **PasarGuard** | REST API و توکن اشتراک | `https://panel.domain/sub/{token}` | VLESS, Reality, Trojan |
+| **GoGuard** | API اختصاصی | هماهنگ با سرور مرکزی | VLESS, Reality, XHTTP, Hysteria2 |
+| **Hiddify** | کلید ادمین و مسیر اشتراک | `https://panel.domain/{proxy-path}/{token}/` | VLESS, VMess, Trojan, Reality, Hysteria2 |
+| **خام / عمومی** | HTTP(S) مستقیم | هر لینک اشتراک معتبر | Base64 یا فهرست استاندارد URI |
 
 ---
 
-## 2. How the Pipeline Works
+## ۲. نحوه عملکرد خط لوله اتصال
 
 ```mermaid
 flowchart LR
-    A["Senior's Phone<br/>(4-Digit PIN)"] -->|"POST /api/v1/connect"| B["Cloudflare Worker<br/>(Middleware)"]
-    B -->|"KV Lookup"| C[("Cloudflare KV<br/>VPN_USERS")]
-    C -->|"Upstream URL"| B
-    B -->|"Silent Fetch"| D{"Active Panel"}
-    D -->|"Sub Link"| E["3X-UI / X-UI"]
-    D -->|"Sub Link"| F["Marzban"]
-    D -->|"Sub Link"| G["PasarGuard"]
-    D -->|"Sub Link"| H["Hiddify"]
-    B -->|"Iran Split-Tunneling & Normalization"| A
+    A["گوشی کاربر<br/>(پین ۸ رقمی)"] -->|"POST /api/v1/connect"| B["سرور واسط<br/>(VPS / Edge)"]
+    B -->|"بررسی کاربر و سطح اشتراک"| C[("دیتابیس SQLite")]
+    C -->|"لیست پنل‌های مجاز"| B
+    B -->|"دریافت مخفی"| D{"پنل‌های فعال"}
+    D -->|"لینک اشتراک"| E["3X-UI / X-UI"]
+    D -->|"لینک اشتراک"| F["Marzban"]
+    D -->|"لینک اشتراک"| G["PasarGuard"]
+    D -->|"لینک اشتراک"| H["GoGuard / Hiddify"]
+    B -->|"تفکیک ترافیک ایران و اولویت‌بندی"| A
 ```
 
-1. **Client Isolation**: The client app never knows the server's real IP or panel address. It only talks to your Cloudflare Worker.
-2. **Dynamic Decoupling**: If an IP gets blocked by MCI/Irancell, you change the inbound/server in your panel. The next time the user taps "Connect", the Worker automatically serves the fresh config.
-3. **Iran Domestic Bypass**: The Worker injects split-tunneling routing:
-   - Domestic domains (`.ir`, `divar.ir`, `snapp.ir`, `torob.com`, `digikala.com`, etc.) bypass the tunnel directly.
-   - Iranian banking apps (BluBank, Saman, Hamrah Card, Resalat, Mellat) route directly via `geoip:ir` so the senior never gets locked out of mobile banking.
+1. **ایزوله‌سازی کلاینت:** اپلیکیشن کاربر هرگز آی‌پی واقعی سرور یا آدرس پنل را به‌صورت خام برای کاربر عادی نمایش نمی‌دهد و تنها با سرور واسط ارتباط می‌گیرد.
+2. **جداسازی پویا (Dynamic Decoupling):** در صورت فیلتر شدن آی‌پی یا تغییر ورودی‌ها در پنل، کافی است تنظیمات را در پنل تغییر دهید؛ در اتصال بعدی کاربر، پیکربندی جدید به‌صورت خودکار دریافت می‌شود.
+3. **عبور مستقیم ترافیک ایران (Iran Split-Tunneling):**
+   - دامنه‌های داخلی (`.ir`، `divar.ir`، `snapp.ir`، `torob.com`، `digikala.com` و غیره) مستقیماً از اینترنت کاربر عبور می‌کنند.
+   - اپلیکیشن‌های بانکی و داخلی ایران از تونل VPN مستثنا می‌شوند تا کاربر هنگام استفاده از همراه‌بانک دچار خطا نشود.
 
 ---
 
-## 3. Instant Domain & Panel Migration
+## ۳. مهاجرت فوری دامنه و پنل
 
-### Scenario: Your Panel Domain Got Filtered by Telecommunications
+### سناریو: دامنه پنل شما فیلتر شده است
 
-When your panel domain `old-panel.com` is blocked:
-1. Point a new domain or CDN to your panel: `new-panel.com`.
-2. Send one command to the Telegram Admin Bot:
-   ```bash
-   /switch_domain old-panel.com new-panel.com
-   ```
-   Or via the CLI:
-   ```text
-   Choose option 6 -> Enter old domain -> Enter new domain -> Done.
-   ```
-3. Cloudflare KV automatically updates the upstream URLs for all active PINs in seconds.
-4. **Result**: All your customers continue connecting seamlessly without any phone calls or support tickets!
-
-### Scenario: Migrating from 3X-UI to PasarGuard or Marzban
-
-If you migrate from 3X-UI to PasarGuard:
-1. Export your clients or generate new sub links on PasarGuard with the same client tokens.
-2. Run `/switch_domain xui.mydomain.com pasarguard.mydomain.com pasarguard` in Telegram.
-3. The Worker adapts to the new format automatically.
+هنگامی که دامنه `old-panel.com` مسدود می‌شود:
+1. دامنه یا CDN جدید `new-panel.com` را به پنل خود متصل کنید.
+2. از طریق داشبورد وب مدیریت (بخش مهاجرت دامنه یا ویرایش پنل) دامنه قدیمی را با دامنه جدید جایگزین کنید.
+3. **نتیجه:** تمام کاربران بدون نیاز به تغییر پین یا نصب مجدد، به‌صورت خودکار به دامنه جدید متصل می‌شوند.
