@@ -3,6 +3,7 @@ package com.asanvpn.app.data
 import android.content.Context
 import com.asanvpn.app.data.models.VpnNode
 import com.google.gson.Gson
+import com.google.gson.annotations.SerializedName
 import com.google.gson.reflect.TypeToken
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
@@ -12,23 +13,23 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 data class CachedNodeMetric(
-    val linkSignature: String,
-    var server: String? = null,
-    var port: Int? = null,
-    var remark: String? = null,
-    var speedMBs: Double? = null,
-    var speedTestedAt: Long = 0L,
-    var uploadSpeedMBs: Double? = null,
-    var uploadTestedAt: Long = 0L,
-    var isGeminiCompatible: Boolean? = null,
-    var geminiLatencyMs: Long = -1L,
-    var geminiTestedAt: Long = 0L,
-    var geminiProbeVersion: Int = 0,
-    var isVoiceCallCompatible: Boolean? = null,
-    var voiceCallTestedAt: Long = 0L,
-    var voiceCallFailStreak: Int = 0,
-    var latencyMs: Long? = null,
-    var latencyTestedAt: Long = 0L
+    @SerializedName("linkSignature") val linkSignature: String,
+    @SerializedName("server") var server: String? = null,
+    @SerializedName("port") var port: Int? = null,
+    @SerializedName("remark") var remark: String? = null,
+    @SerializedName("speedMBs") var speedMBs: Double? = null,
+    @SerializedName("speedTestedAt") var speedTestedAt: Long = 0L,
+    @SerializedName("uploadSpeedMBs") var uploadSpeedMBs: Double? = null,
+    @SerializedName("uploadTestedAt") var uploadTestedAt: Long = 0L,
+    @SerializedName("isGeminiCompatible") var isGeminiCompatible: Boolean? = null,
+    @SerializedName("geminiLatencyMs") var geminiLatencyMs: Long = -1L,
+    @SerializedName("geminiTestedAt") var geminiTestedAt: Long = 0L,
+    @SerializedName("geminiProbeVersion") var geminiProbeVersion: Int = 0,
+    @SerializedName("isVoiceCallCompatible") var isVoiceCallCompatible: Boolean? = null,
+    @SerializedName("voiceCallTestedAt") var voiceCallTestedAt: Long = 0L,
+    @SerializedName("voiceCallFailStreak") var voiceCallFailStreak: Int = 0,
+    @SerializedName("latencyMs") var latencyMs: Long? = null,
+    @SerializedName("latencyTestedAt") var latencyTestedAt: Long = 0L
 )
 
 /**

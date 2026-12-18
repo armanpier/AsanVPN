@@ -335,16 +335,16 @@ class GuardGeminiRoutingTests(unittest.TestCase):
         user_unl_auto = {"pin": "99990003", "subscription_tier": "unlimited"}
         self.assertEqual(self.ns["get_effective_panel_ids_for_user"](user_unl_auto, panels), ["panel_3xui_default"])
 
-        # Legacy unlimited user without explicit subscription_tier (0 total bytes, -1 remaining)
-        user_legacy_unl = {
+        # Normal user with unlimited traffic quota (0 total bytes, -1 remaining) MUST stay in 'normal' tier
+        user_normal_unlimited_quota = {
             "pin": "3648009832",
             "subscription_tier": "normal",
             "traffic_total_bytes": 0,
             "traffic_remaining_bytes": -1,
-            "cached_nodes": _sample_nodes("legacy-uuid"),
+            "cached_nodes": _sample_nodes("normal-unl-uuid"),
         }
-        self.assertEqual(self.ns["_normalize_subscription_tier"](user_legacy_unl), "unlimited")
-        self.assertEqual(self.ns["build_gemini_guard_nodes_for_user"](user_legacy_unl, [], ["panel_goguard_default"]), [])
+        self.assertEqual(self.ns["_normalize_subscription_tier"](user_normal_unlimited_quota), "normal")
+        self.assertTrue(len(self.ns["build_gemini_guard_nodes_for_user"](user_normal_unlimited_quota, [], ["panel_goguard_default"])) > 0)
 
 
 if __name__ == "__main__":

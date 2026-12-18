@@ -110,7 +110,7 @@ fun ConnectScreen(
     var isVoiceCallOptimizationEnabled by remember { mutableStateOf(prefs.isVoiceCallOptimizationEnabled) }
     var isFamilySafeEnabled by remember { mutableStateOf(prefs.isFamilySafeEnabled) }
     val isTv = rememberIsTv()
-    val isUnlimitedTier = subscriptionTier.equals("unlimited", ignoreCase = true) || trafficTotalBytes <= 0L || trafficRemainingBytes < 0L
+    val isUnlimitedTier = subscriptionTier.equals("unlimited", ignoreCase = true)
     val uiVisibleNodes = remember(availableNodes, subscriptionTier) {
         com.asanvpn.app.util.PriorityManager.filterUiVisibleNodes(availableNodes, subscriptionTier)
     }
@@ -1875,13 +1875,13 @@ fun ConnectScreen(
             onSave = { enabled, whitelist, speedOpt, geminiOpt, psiphonOpt, voiceCallOpt, familySafeOpt, newFamilySafePinHash, newPsiphonServices ->
                 isAppFilterEnabled = enabled
                 appFilterWhitelist = whitelist
-                isSpeedOptimizationEnabled = speedOpt
-                isGeminiOptimizationEnabled = geminiOpt
-                isPsiphonEnabled = psiphonOpt
                 psiphonServices = newPsiphonServices
                 isVoiceCallOptimizationEnabled = voiceCallOpt
                 isFamilySafeEnabled = familySafeOpt
                 onSaveAppFilter(enabled, whitelist, speedOpt, geminiOpt, psiphonOpt, voiceCallOpt, familySafeOpt, newFamilySafePinHash, newPsiphonServices)
+                isGeminiOptimizationEnabled = prefs.isGeminiOptimizationEnabled
+                isPsiphonEnabled = prefs.isPsiphonEnabled
+                isSpeedOptimizationEnabled = prefs.isSpeedOptimizationEnabled
             }
         )
     }

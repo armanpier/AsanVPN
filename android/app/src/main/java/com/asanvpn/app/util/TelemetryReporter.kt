@@ -7,38 +7,39 @@ import android.os.Build
 import com.asanvpn.app.BuildConfig
 import com.asanvpn.app.data.PreferencesManager
 import com.google.gson.Gson
+import com.google.gson.annotations.SerializedName
 import java.security.MessageDigest
 
 data class PanelTelemetrySummary(
-    val panelId: String,
-    val panelName: String,
-    val priority: Int,
-    val testedCount: Int,
-    val okCount: Int,
-    val failCount: Int,
-    val bestLatencyMs: Long,
-    val stages: Map<String, Int>
+    @SerializedName("panelId") val panelId: String,
+    @SerializedName("panelName") val panelName: String,
+    @SerializedName("priority") val priority: Int,
+    @SerializedName("testedCount") val testedCount: Int,
+    @SerializedName("okCount") val okCount: Int,
+    @SerializedName("failCount") val failCount: Int,
+    @SerializedName("bestLatencyMs") val bestLatencyMs: Long,
+    @SerializedName("stages") val stages: Map<String, Int>
 )
 
 data class DiagnosticReportPayload(
-    val cohortId: String,
-    val ts: Long,
-    val sig: String,
-    val eventType: String,
-    val appVersion: String,
-    val versionCode: Int,
-    val edition: String,
-    val androidSdk: Int,
-    val abi: String,
-    val networkType: String,
-    val tier: String,
-    val autoServer: Boolean,
-    val geminiOpt: Boolean,
-    val voiceOpt: Boolean,
-    val psiphonOpt: Boolean,
-    val panelSummary: List<PanelTelemetrySummary>,
-    val failedNodes: List<Map<String, Any>>,
-    val recentLogs: List<String>
+    @SerializedName("cohortId") val cohortId: String,
+    @SerializedName("ts") val ts: Long,
+    @SerializedName("sig") val sig: String,
+    @SerializedName("eventType") val eventType: String,
+    @SerializedName("appVersion") val appVersion: String,
+    @SerializedName("versionCode") val versionCode: Int,
+    @SerializedName("edition") val edition: String,
+    @SerializedName("androidSdk") val androidSdk: Int,
+    @SerializedName("abi") val abi: String,
+    @SerializedName("networkType") val networkType: String,
+    @SerializedName("tier") val tier: String,
+    @SerializedName("autoServer") val autoServer: Boolean,
+    @SerializedName("geminiOpt") val geminiOpt: Boolean,
+    @SerializedName("voiceOpt") val voiceOpt: Boolean,
+    @SerializedName("psiphonOpt") val psiphonOpt: Boolean,
+    @SerializedName("panelSummary") val panelSummary: List<PanelTelemetrySummary>,
+    @SerializedName("failedNodes") val failedNodes: List<Map<String, Any>>,
+    @SerializedName("recentLogs") val recentLogs: List<String>
 )
 
 /**

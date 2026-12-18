@@ -187,9 +187,14 @@ class BotDatabase:
                     tracking_code TEXT,
                     assigned_pin TEXT,
                     created_at INTEGER,
-                    paid_at INTEGER
+                    paid_at INTEGER,
+                    revoked_at INTEGER
                 )
             """)
+            try:
+                await db.execute("ALTER TABLE orders ADD COLUMN revoked_at INTEGER")
+            except Exception:
+                pass
 
             # Plans table (Dynamic)
             await db.execute("""
@@ -498,6 +503,27 @@ class BotDatabase:
                 rows = await cursor.fetchall()
                 return [dict(r) for r in rows]
 
+    async def claim_order_for_fulfillment(self, hooshpay_uid: str) -> bool:
+        """Atomically transition order from 'pending' -> 'fulfilling' to prevent duplicate provisioning."""
+        async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
+            cursor = await db.execute("""
+                UPDATE orders
+                SET status = 'fulfilling'
+                WHERE hooshpay_uid = ? AND status = 'pending'
+            """, (hooshpay_uid,))
+            await db.commit()
+            return cursor.rowcount > 0
+
+    async def release_order_claim(self, hooshpay_uid: str):
+        """Release a 'fulfilling' order back to 'pending' when remote provisioning fails."""
+        async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
+            await db.execute("""
+                UPDATE orders
+                SET status = 'pending'
+                WHERE hooshpay_uid = ? AND status = 'fulfilling'
+            """, (hooshpay_uid,))
+            await db.commit()
+
     async def mark_order_paid(self, hooshpay_uid: str, tracking_code: str, assigned_pin: str = None) -> bool:
         async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
             now = int(time.time())
@@ -606,10 +632,10 @@ class BotDatabase:
         return pins
 
     async def link_pin_to_user(self, telegram_id: int, pin: str):
-        """Associate a PIN with this telegram user in SQLite"""
-        if not pin or len(str(pin).strip()) != 8:
+        """Associate an 8- or 10-digit numeric PIN with this telegram user in SQLite"""
+        clean_pin = str(pin or "").strip()
+        if not clean_pin.isdigit() or len(clean_pin) not in (8, 10):
             return
-        clean_pin = str(pin).strip()
         async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
             await db.execute("""
                 INSERT INTO user_pinned_accounts (telegram_id, pin, created_at)
@@ -673,7 +699,11 @@ class BotDatabase:
                         linked_users.append(r["telegram_id"])
 
             await db.execute("DELETE FROM user_pinned_accounts WHERE pin = ?", (clean_pin,))
-            await db.execute("UPDATE orders SET assigned_pin = NULL, status = 'revoked' WHERE assigned_pin = ?", (clean_pin,))
+            # Keep status='paid' intact for financial revenue history; mark revocation in revoked_at
+            await db.execute(
+                "UPDATE orders SET assigned_pin = NULL, revoked_at = ? WHERE assigned_pin = ?",
+                (int(time.time()), clean_pin),
+            )
             await db.execute("DELETE FROM test_claims WHERE pin = ?", (clean_pin,))
             await db.commit()
 

@@ -623,9 +623,6 @@ object AppUpdateManager {
                     }
                 }
 
-                // Set world readable so system PackageInstaller can read the file
-                targetFile.setReadable(true, false)
-
                 if (targetFile.length() < 1024 * 1024) {
                     targetFile.delete()
                     return Result.failure(Exception("فایل دانلود شده ناقص است. لطفاً مجدداً امتحان کنید."))

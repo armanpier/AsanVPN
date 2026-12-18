@@ -153,14 +153,28 @@ async function handleRequest(request) {
         adminToken = url.searchParams.get('token') || url.searchParams.get('admin_token') || '';
       }
 
-      // Admin Endpoints: Direct to VPS SSOT (no loops)
+      if (request.method === 'OPTIONS') {
+        return new Response(null, {
+          status: 204,
+          headers: {
+            'Access-Control-Allow-Origin': '*',
+            'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+            'Access-Control-Allow-Headers': 'Content-Type, X-Admin-Token, X-Edge-Secret, X-Asan-Edition, X-App-Signature, X-App-Timestamp'
+          }
+        });
+      }
+
+      // Admin Endpoints: Direct to VPS SSOT (origin performs authoritative constant-time auth)
       if (path.startsWith('/api/v1/admin/')) {
-        if (path !== '/api/v1/admin/login') {
-          const hasAuthCookie = reqCookie.includes('asan_edge_auth=');
-          const hasAdminToken = Boolean(adminToken);
+        if (path !== '/api/v1/admin/login' && path !== '/api/v1/admin/logout') {
+          const validCookieToken = reqCookie.split(';').some(c => {
+            const p = c.trim();
+            return p.startsWith('asan_edge_auth=') && p.slice('asan_edge_auth='.length).trim().length > 0;
+          });
+          const hasAdminToken = Boolean(adminToken && adminToken.trim().length > 0);
           const hasEdgeSecret = (edgeSecretHeader === 'asanvpn-edge-internal-secret-2026');
 
-          if (!hasAuthCookie && !hasAdminToken && !hasEdgeSecret) {
+          if (!validCookieToken && !hasAdminToken && !hasEdgeSecret) {
             return new Response(JSON.stringify({
               error: 'Forbidden',
               message: 'Administrative endpoints require authentication.'
@@ -171,6 +185,13 @@ async function handleRequest(request) {
           }
         }
 
+        const adminClientIp = (request.headers && (
+          typeof request.headers.get === 'function'
+            ? (request.headers.get('ar-real-ip') || request.headers.get('x-real-ip') || request.headers.get('cf-connecting-ip') || request.headers.get('x-forwarded-for'))
+            : (request.headers['ar-real-ip'] || request.headers['x-real-ip'] || request.headers['cf-connecting-ip'] || request.headers['x-forwarded-for'])
+        )) || '';
+        const cleanAdminIp = adminClientIp.split(',')[0].trim();
+
         const outgoingAdminHeaders = {
           'Accept': 'application/json',
           'Content-Type': (request.headers.get && request.headers.get('content-type')) || 'application/json',
@@ -179,6 +200,10 @@ async function handleRequest(request) {
         };
         if (adminToken) outgoingAdminHeaders['X-Admin-Token'] = adminToken;
         if (reqCookie) outgoingAdminHeaders['Cookie'] = reqCookie;
+        if (cleanAdminIp) {
+          outgoingAdminHeaders['X-Forwarded-For'] = cleanAdminIp;
+          outgoingAdminHeaders['AR-Real-IP'] = cleanAdminIp;
+        }
 
         const vpsUrl = new URL(url.pathname + url.search, 'http://85.202.207.115');
         const fetchOpts = {

@@ -282,44 +282,22 @@ export class PanelManager {
       }
     }
 
-    // Auto-migrate any stored old VPS IP references to the new VPS IP (95.182.87.115) and port 2016
+    // Auto-migrate any stored old VPS IP references to the current VPS IP (85.202.207.115) and port 2016
     for (const p of panels) {
-      if (p.url && (p.url.includes('13.140.94.235') || p.url.includes('13.140.84.27'))) {
-        p.url = p.url.replace(/13\.140\.(94\.235|84\.27)/g, '95.182.87.115');
+      if (p.url && (p.url.includes('13.140.94.235') || p.url.includes('13.140.84.27') || p.url.includes('95.182.87.115'))) {
+        p.url = p.url.replace(/13\.140\.(94\.235|84\.27)|95\.182\.87\.115/g, '85.202.207.115');
         needsSave = true;
       }
-      if (p.subBaseUrl && (p.subBaseUrl.includes('13.140.94.235') || p.subBaseUrl.includes('13.140.84.27') || p.subBaseUrl.includes(':2096'))) {
-        p.subBaseUrl = p.subBaseUrl.replace(/13\.140\.(94\.235|84\.27)/g, '95.182.87.115').replace(':2096', ':2016');
+      if (p.subBaseUrl && (p.subBaseUrl.includes('13.140.94.235') || p.subBaseUrl.includes('13.140.84.27') || p.subBaseUrl.includes('95.182.87.115') || p.subBaseUrl.includes(':2096'))) {
+        p.subBaseUrl = p.subBaseUrl.replace(/13\.140\.(94\.235|84\.27)|95\.182\.87\.115/g, '85.202.207.115').replace(':2096', ':2016');
         needsSave = true;
       }
-      // Auto-migrate PasarGuard to standard HTTPS port 443 & new API key
-      if (p.url && (p.url.includes('irtun.darklink.ir') || p.url.includes('pasarguard.example.com'))) {
+      // Only migrate legacy placeholder PasarGuard domain (do not overwrite live admin-updated API keys)
+      if (p.url && p.url.includes('pasarguard.example.com')) {
         p.url = 'https://irtun.darklink.ir';
-        p.apiKey = 'pg_key_72dfa716-8976-4622-9cda-c889ace30db5';
-        p.subBaseUrl = 'https://irsub.trafficfast.ir:9090';
+        p.subBaseUrl = p.subBaseUrl || 'https://irsub.trafficfast.ir:9090';
         needsSave = true;
       }
-    }
-
-    // Ensure GoGuard is automatically registered if not already present
-    const hasGoGuard = panels.some(p => p.url && p.url.includes('core.erfjab.com'));
-    if (!hasGoGuard) {
-      panels.push({
-        id: 'panel_goguard_default',
-        name: 'سرور گوگارد (GoGuard Core)',
-        type: 'goguard',
-        url: 'https://core.erfjab.com',
-        apiKey: '7c704f070ae553721bfa91b4bcfeb84e2eaa8109d09e56d00b471e9001ed5206',
-        subBaseUrl: '',
-        priority: 3,
-        autoSync: true,
-        lastSync: null,
-        lastSyncStatus: null,
-        lastSyncMessage: null,
-        userCount: 7,
-        createdAt: 1792621000
-      });
-      needsSave = true;
     }
 
     // Ensure all panels have valid integer priority

@@ -10,7 +10,9 @@ class SupportDatabase:
         self.db_path = db_path
 
     async def init_db(self):
-        async with aiosqlite.connect(self.db_path) as db:
+        async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
+            await db.execute("PRAGMA journal_mode = WAL;")
+            await db.execute("PRAGMA busy_timeout = 15000;")
             await db.execute("""
                 CREATE TABLE IF NOT EXISTS support_users (
                     user_id INTEGER PRIMARY KEY,
@@ -28,6 +30,7 @@ class SupportDatabase:
                 CREATE TABLE IF NOT EXISTS message_mappings (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     admin_message_id INTEGER NOT NULL,
+                    admin_id INTEGER,
                     user_id INTEGER NOT NULL,
                     user_message_id INTEGER NOT NULL,
                     direction TEXT NOT NULL,
@@ -51,6 +54,11 @@ class SupportDatabase:
                     value TEXT
                 );
             """)
+
+            try:
+                await db.execute("ALTER TABLE message_mappings ADD COLUMN admin_id INTEGER;")
+            except Exception:
+                pass
 
             await db.commit()
             logger.info("Support Bot SQLite tables initialized successfully.")
@@ -104,17 +112,28 @@ class SupportDatabase:
                 rows = await cur.fetchall()
                 return [dict(r) for r in rows]
 
-    async def save_mapping(self, admin_message_id: int, user_id: int, user_message_id: int, direction: str = "inbound"):
-        async with aiosqlite.connect(self.db_path) as db:
+    async def save_mapping(self, admin_message_id: int, user_id: int, user_message_id: int, direction: str = "inbound", admin_id: Optional[int] = None):
+        async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
+            await db.execute("PRAGMA busy_timeout = 15000;")
             await db.execute("""
-                INSERT INTO message_mappings (admin_message_id, user_id, user_message_id, direction)
-                VALUES (?, ?, ?, ?);
-            """, (admin_message_id, user_id, user_message_id, direction))
+                INSERT INTO message_mappings (admin_message_id, admin_id, user_id, user_message_id, direction)
+                VALUES (?, ?, ?, ?, ?);
+            """, (admin_message_id, admin_id, user_id, user_message_id, direction))
             await db.commit()
 
-    async def get_user_by_admin_msg(self, admin_message_id: int) -> Optional[Dict[str, Any]]:
-        async with aiosqlite.connect(self.db_path) as db:
+    async def get_user_by_admin_msg(self, admin_message_id: int, admin_id: Optional[int] = None) -> Optional[Dict[str, Any]]:
+        async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
+            await db.execute("PRAGMA busy_timeout = 15000;")
             db.row_factory = aiosqlite.Row
+            if admin_id is not None:
+                async with db.execute("""
+                    SELECT user_id, user_message_id, direction, created_at
+                    FROM message_mappings
+                    WHERE admin_message_id = ? AND (admin_id = ? OR admin_id IS NULL)
+                    ORDER BY CASE WHEN admin_id = ? THEN 0 ELSE 1 END, id DESC LIMIT 1;
+                """, (admin_message_id, admin_id, admin_id)) as cur:
+                    row = await cur.fetchone()
+                    return dict(row) if row else None
             async with db.execute("""
                 SELECT user_id, user_message_id, direction, created_at
                 FROM message_mappings

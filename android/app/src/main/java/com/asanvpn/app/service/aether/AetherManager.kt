@@ -562,7 +562,9 @@ object AetherManager {
         val appCtx = context.applicationContext
         val prefs = com.asanvpn.app.data.PreferencesManager(appCtx)
 
+        val escalationEpoch = sessionEpoch.get()
         return lifecycleMutex.withLock {
+            if (sessionEpoch.get() != escalationEpoch) return@withLock -1L
             idleStopJob?.cancel()
             idleStopJob = null
 
@@ -586,6 +588,7 @@ object AetherManager {
             }
 
             for ((index, stage) in stages.withIndex()) {
+                if (sessionEpoch.get() != escalationEpoch) return@withLock -1L
                 val (freshScan, useH2, stageTimeout) = stage
                 if (isProbeOnly && isSessionOwnerActive && isRunningHealthy()) {
                     val activePing = verifyEndToEndSocksConnectivity(activeSocksPort, timeoutMs = 3500L)
@@ -603,6 +606,7 @@ object AetherManager {
                     forceRestart = index > 0 || freshScan || !isRunningHealthy()
                 )
                 val ping = awaitReadyAndVerify(timeoutMs = stageTimeout)
+                if (sessionEpoch.get() != escalationEpoch) return@withLock -1L
                 if (ping > 0L) {
                     if (useH2) {
                         prefs.isAetherH2FallbackEnabled = true

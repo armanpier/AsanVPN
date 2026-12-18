@@ -20,8 +20,11 @@
     native <methods>;
 }
 
-# Keep Models for Gson serialization
+# Keep Models & Gson cache/telemetry payloads for serialization
 -keep class com.asanvpn.app.data.models.** { *; }
+-keep class com.asanvpn.app.data.CachedNodeMetric { *; }
+-keep class com.asanvpn.app.util.PanelTelemetrySummary { *; }
+-keep class com.asanvpn.app.util.DiagnosticReportPayload { *; }
 -keepclassmembers class * {
     @com.google.gson.annotations.SerializedName <fields>;
 }

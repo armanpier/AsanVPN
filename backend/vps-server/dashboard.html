@@ -949,6 +949,15 @@
       };
     }
 
+    function escHtml(s) {
+      return String(s == null ? '' : s)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
     let currentToken = localStorage.getItem('asanvpn_admin_token') || '';
     let cachedUsers = [];
     let cachedPanels = [];
@@ -1067,7 +1076,10 @@
       }
     }
 
-    function handleLogout() {
+    async function handleLogout() {
+      try {
+        await fetch('/api/v1/admin/logout', { method: 'POST', credentials: 'same-origin' });
+      } catch (e) {}
       localStorage.removeItem('asanvpn_admin_token');
       currentToken = '';
       document.getElementById('dashboard-app').classList.add('hidden');
@@ -1191,7 +1203,7 @@
             const icon = isCont ? 'fa-box-archive' : 'fa-server';
             return '<span class="inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full border ' + cls + ' font-medium">' +
               '<i class="fa-solid ' + icon + ' text-[9px]"></i>' +
-              '<span class="truncate max-w-[90px]">' + pName + '</span>' +
+              '<span class="truncate max-w-[90px]">' + escHtml(pName) + '</span>' +
             '</span>';
           }).join('') + '</div>';
         } else if (u.panel_type === 'multi') {
@@ -2024,7 +2036,7 @@
               '<div>' +
                 '<div class="flex items-center gap-2">' +
                   '<span class="w-2.5 h-2.5 rounded-full ' + (isOnline ? 'bg-emerald-500 animate-pulse' : (p.lastSync ? 'bg-rose-500' : 'bg-slate-500')) + '"></span>' +
-                  '<h4 class="font-bold text-base text-white">' + p.name + '</h4>' +
+                  '<h4 class="font-bold text-base text-white">' + escHtml(p.name) + '</h4>' +
                 '</div>' +
                 '<div class="flex items-center gap-1.5 mt-1.5 flex-wrap">' +
                   '<span class="text-[11px] font-mono px-2 py-0.5 rounded-full border uppercase ' + typeBadgeColor + '">' +
@@ -2321,7 +2333,7 @@
 
       pendingGoGuardSelectedServices = (Array.isArray(panel.goguardServices) && panel.goguardServices.length > 0)
         ? panel.goguardServices.map(Number)
-        : [1];
+        : (panel.type === 'solidlayer' ? [4] : [1]);
       document.getElementById('panel-form-id').value = panel.id;
       document.getElementById('panel-modal-title').innerText = 'ویرایش مشخصات پنل: ' + panel.name;
       document.getElementById('panel-form-name').value = panel.name || '';
@@ -2600,8 +2612,8 @@
             title: 'همگام‌سازی موفق!',
             html: '<div class="space-y-1 text-sm">' +
               '<p>تعداد کل کاربران پنل: <b class="text-white">' + (data.total || 0) + '</b></p>' +
-              '<p class="text-emerald-400">کاربران جدید اضافه شده: <b>' + (data.added || 0) + '</b></p>' +
-              '<p class="text-blue-400">کاربران بروزرسانی شده: <b>' + (data.updated || 0) + '</b></p>' +
+              '<p class="text-emerald-400">کاربران جدید اضافه شده: <b>' + escHtml(data.totalAdded ?? data.added ?? 0) + '</b></p>' +
+              '<p class="text-blue-400">کاربران بروزرسانی شده: <b>' + escHtml(data.totalUpdated ?? data.updated ?? 0) + '</b></p>' +
               '</div>'
           });
           loadPanels();

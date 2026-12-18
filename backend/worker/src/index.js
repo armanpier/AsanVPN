@@ -289,14 +289,6 @@ export default {
       return new Response(null, { headers: corsHeaders });
     }
 
-    if (path === '/api/debug-headers') {
-      const h = {};
-      for (const [k, v] of request.headers.entries()) {
-        h[k] = v;
-      }
-      return new Response(JSON.stringify(h), { headers: corsHeaders });
-    }
-
     // Web Admin Dashboard UI (Serve HTML to browser)
     if ((path === '/' || path === '/admin' || path === '/dashboard') && (request.method === 'GET' || request.method === 'HEAD')) {
       const acceptHeader = request.headers.get('Accept') || '';
@@ -377,15 +369,15 @@ export default {
       return new Response(JSON.stringify({
         success: true,
         edition: edNorm,
-        versionName: "1.4.9",
-        versionCode: 115,
+        versionName: "1.4.10",
+        versionCode: 116,
         forceUpdate: false,
         totalSize: isTvReq ? 85856002 : 85858566,
         downloadUrl: `https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir${dlPath}?abi=${encodeURIComponent(fallbackAbi)}&edition=${edNorm}`,
         fallbackUrl: `http://85.202.207.115${dlPath}?abi=${encodeURIComponent(fallbackAbi)}&edition=${edNorm}`,
         githubUrl: isTvReq
-          ? "https://github.com/armanpier/AsanVPN/releases/download/v1.4.9/AsanVPN-TV-v1.4.9-universal.apk"
-          : "https://github.com/armanpier/AsanVPN/releases/download/v1.4.9/AsanVPN-v1.4.9-universal.apk",
+          ? "https://github.com/armanpier/AsanVPN/releases/download/v1.4.10/AsanVPN-TV-v1.4.10-universal.apk"
+          : "https://github.com/armanpier/AsanVPN/releases/download/v1.4.10/AsanVPN-v1.4.10-universal.apk",
         releaseNotes: isTvReq ? "نسخه اختصاصی Android TV" : "نسخه اندروید",
         publishedAt: Math.floor(Date.now() / 1000)
       }), {
@@ -426,8 +418,8 @@ export default {
       query.set('edition', isTvReq ? 'tv' : 'mobile');
       const domesticUrl = `https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir${dlPath}?${query.toString()}`;
       const targetGithubUrl = isTvReq
-        ? "https://github.com/armanpier/AsanVPN/releases/download/v1.4.9/AsanVPN-TV-v1.4.9-universal.apk"
-        : "https://github.com/armanpier/AsanVPN/releases/download/v1.4.9/AsanVPN-v1.4.9-universal.apk";
+        ? "https://github.com/armanpier/AsanVPN/releases/download/v1.4.10/AsanVPN-TV-v1.4.10-universal.apk"
+        : "https://github.com/armanpier/AsanVPN/releases/download/v1.4.10/AsanVPN-v1.4.10-universal.apk";
 
       const redirectTarget = urlObj.searchParams.get('source') === 'github' ? targetGithubUrl : domesticUrl;
       return new Response(null, {
@@ -1007,7 +999,7 @@ export default {
             active_devices_count: Array.isArray(user.devices) ? user.devices.length : (user.device_id ? 1 : 0),
             support_phone: supportPhone,
             support_telegram: supportTelegram,
-            is_admin: Boolean(user.is_admin || user.role === 'admin' || (user.name && user.name.toLowerCase().includes('admin')) || pin === '22858950' || pin === 'Arman4237340')
+            is_admin: Boolean(user.is_admin || user.role === 'admin')
           },
           nodes: nodes,
           xray_config: xrayConfig,
@@ -1019,15 +1011,19 @@ export default {
       // ADMIN ENDPOINTS (Requires X-Admin-Token header)
       // -------------------------------------------------------------
       const customPassword = await env.VPN_USERS.get('__ADMIN_CUSTOM_PASSWORD__');
-      const validTokens = [
-        customPassword ? customPassword.trim() : null,
-        env.ADMIN_TOKEN ? env.ADMIN_TOKEN.trim() : null
-      ].filter(Boolean);
+      const expectedPassword = (customPassword && customPassword.trim())
+        ? customPassword.trim()
+        : (env.ADMIN_TOKEN ? env.ADMIN_TOKEN.trim() : null);
 
       function checkAdminAuth(token) {
-        if (!token) return false;
-        const clean = String(token).trim().replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
-        return validTokens.some(vt => vt === clean || vt.toLowerCase() === clean.toLowerCase());
+        if (!token || !expectedPassword) return false;
+        const clean = String(token).trim();
+        if (clean.length !== expectedPassword.length) return false;
+        let diff = 0;
+        for (let i = 0; i < clean.length; i++) {
+          diff |= clean.charCodeAt(i) ^ expectedPassword.charCodeAt(i);
+        }
+        return diff === 0;
       }
 
       // POST /api/v1/admin/login
@@ -1530,15 +1526,20 @@ export default {
           const base = Math.max(now, user.expires_at || now);
           user.expires_at = base + (days * 86400);
         }
-        if (addTrafficGB > 0) {
+        const setUnlimited = Boolean(body.set_unlimited);
+        const curTotal = Number(user.traffic_total_bytes || 0);
+        const curRem = (user.traffic_remaining_bytes !== undefined && user.traffic_remaining_bytes !== null)
+          ? Number(user.traffic_remaining_bytes)
+          : (curTotal === 0 ? -1 : curTotal);
+        if (setUnlimited || (curTotal === 0 && curRem < 0)) {
+          user.traffic_total_bytes = 0;
+          user.traffic_remaining_bytes = -1;
+        } else if (addTrafficGB > 0) {
           const addBytes = Math.round(addTrafficGB * 1073741824);
-          user.traffic_total_bytes = (user.traffic_total_bytes || 0) + addBytes;
-          if (user.traffic_remaining_bytes !== undefined && user.traffic_remaining_bytes !== null && user.traffic_remaining_bytes !== -1) {
-            user.traffic_remaining_bytes = Math.max(0, user.traffic_remaining_bytes + addBytes);
-          } else {
-            user.traffic_remaining_bytes = user.traffic_total_bytes;
-          }
+          user.traffic_total_bytes = curTotal + addBytes;
+          user.traffic_remaining_bytes = Math.max(0, curRem) + addBytes;
         }
+        // When addTrafficGB <= 0 on a finite-quota user, preserve existing quota.
         user.active = true;
 
         // Push updates to remote panels concurrently in parallel!
@@ -1623,7 +1624,7 @@ export default {
               console.warn(`Could not cleanup remote user for PIN ${pin}:`, cleanupErr.message);
             }
           }
-          await env.VPN_USERS.delete(pin);
+          await safeKvDelete(env, pin);
           await safeKvDelete(env, `rl:${pin}`);
         }
 

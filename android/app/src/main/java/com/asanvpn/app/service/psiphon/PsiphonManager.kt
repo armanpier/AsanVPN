@@ -330,7 +330,7 @@ object PsiphonManager {
                 Log.w(TAG, "Failed to extract psiphon_server_list.txt: ${e.message}")
             }
 
-            targetRegion = PREFERRED_EGRESS_REGIONS[regionIndex % PREFERRED_EGRESS_REGIONS.size]
+            targetRegion = if (preferFastestAnyRegion) "" else PREFERRED_EGRESS_REGIONS[regionIndex % PREFERRED_EGRESS_REGIONS.size]
             val configFile = File(dataDir, "psiphon.config")
             val cfg = buildConfigJson(
                 dataDirPath = dataDir.absolutePath,

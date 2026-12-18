@@ -899,7 +899,7 @@ class AsanVpnService : VpnService() {
                     upstreamHttpPort = AetherManager.activeHttpPort,
                     socksPort = com.asanvpn.app.service.psiphon.PsiphonManager.DEFAULT_SOCKS_PORT,
                     forceRestart = true,
-                    preferFastestAnyRegion = true
+                    preferFastestAnyRegion = false
                 )
             }
             return
@@ -1019,7 +1019,7 @@ class AsanVpnService : VpnService() {
             upstreamHttpPort = AetherManager.activeHttpPort,
             socksPort = com.asanvpn.app.service.psiphon.PsiphonManager.DEFAULT_SOCKS_PORT,
             forceRestart = true,
-            preferFastestAnyRegion = true
+            preferFastestAnyRegion = false
         )
         val psiReady = psi.awaitConnected(timeoutMs = 22_000L)
         if (!psiReady) {
@@ -1455,14 +1455,15 @@ class AsanVpnService : VpnService() {
                             }
                         }
 
-                        // Hourly 1 MB speed test across top 10 lowest-latency links while Auto mode is active
+                        // Hourly 1 MB speed test across top 10 lowest-latency links while Auto mode (non-Eco) is active
                         if (isRunning && isActive && prefs.isAutoServerMode &&
+                            !prefs.isEconomyMode && !shouldUseAetherAsPrimaryNow() &&
                             (System.currentTimeMillis() - prefs.lastHourlySpeedTestAtMs >= PingTester.HOURLY_SPEED_TEST_INTERVAL_MS)
                         ) {
                             PingTester.runHourlyAutoSpeedTestCycle(
                                 context = this@AsanVpnService,
                                 onFasterWinner = { winner ->
-                                    if (isRunning && prefs.isSpeedOptimizationEnabled && prefs.isAutoServerMode) {
+                                    if (isRunning && prefs.isSpeedOptimizationEnabled && prefs.isAutoServerMode && !prefs.isEconomyMode && !shouldUseAetherAsPrimaryNow()) {
                                         AppLogger.logUser("🚀 پس از تست ساعتی: سوییچ خودکار به سرور پرسرعت‌تر [${winner.remark}]")
                                         prefs.selectedServerRemark = winner.remark
                                         if (winner.latencyMs > 0) prefs.selectedServerPing = winner.latencyMs
@@ -1753,7 +1754,7 @@ class AsanVpnService : VpnService() {
                                 com.asanvpn.app.service.psiphon.PsiphonManager.isConnected
                             if (!procHealthy || livePing <= 0L) {
                                 aetherConsecutiveFails++
-                                if (!procHealthy || aetherConsecutiveFails >= AetherFailoverPolicy.CONSECUTIVE_PING_FAIL_THRESHOLD) {
+                                if (aetherConsecutiveFails >= AetherFailoverPolicy.CONSECUTIVE_PING_FAIL_THRESHOLD) {
                                     aetherConsecutiveFails = 0
                                     aetherHighLatencyStreak = 0
                                     aetherSlowSpeedStreak = 0

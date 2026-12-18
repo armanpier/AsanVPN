@@ -118,6 +118,9 @@ object PingTester {
                 Libv2ray.measureOutboundDelay(configJson, url)
             } catch (_: Exception) {
                 -1L
+            } finally {
+                // Release permit ONLY when the blocking CGO/JNI call actually exits, preventing pool starvation.
+                nativeProbePermits.release()
             }
         }
         return try {
@@ -127,8 +130,6 @@ object PingTester {
             -1L
         } catch (_: Exception) {
             -1L
-        } finally {
-            nativeProbePermits.release()
         }
     }
 
@@ -2225,6 +2226,9 @@ object PingTester {
 
         // True per-node upload benchmark via temporary non-TUN CoreController HTTP proxy when disconnected
         if (node != null && !V2RayCoreManager.isRunning) {
+            if (!isNativeProbeAllowedForNode(node)) {
+                return@withContext null
+            }
             val freePort = try {
                 java.net.ServerSocket(0).use { it.localPort }
             } catch (_: Exception) {
@@ -3843,10 +3847,6 @@ object PingTester {
             return true
         }
         if (sec == "none" || sec.isEmpty()) {
-            return false
-        }
-        val s = node.server.lowercase().trim()
-        if (s.startsWith("104.") || s.startsWith("172.67.") || s.startsWith("162.159.")) {
             return false
         }
         return true

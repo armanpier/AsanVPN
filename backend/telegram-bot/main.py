@@ -517,12 +517,8 @@ async def plan_selected_callback(update: Update, context: ContextTypes.DEFAULT_T
     raw_plan_tier = (plan.get("tier") or "normal").lower()
     plan_tier = raw_plan_tier if raw_plan_tier in ("vip", "unlimited") else "normal"
     if active_user_data:
-        if (active_user_data.get("subscription_tier") or "").lower() == "vip":
-            active_tier = "vip"
-        elif int(active_user_data.get("traffic_total_bytes") or 0) == 0 and int(active_user_data.get("traffic_remaining_bytes") or 0) < 0:
-            active_tier = "unlimited"
-        else:
-            active_tier = "normal"
+        raw_act_tier = (active_user_data.get("subscription_tier") or "normal").strip().lower()
+        active_tier = raw_act_tier if raw_act_tier in ("normal", "vip", "unlimited") else "normal"
     else:
         active_tier = "normal"
 
@@ -662,10 +658,11 @@ async def handle_renew_pin_input(update_or_query, context: ContextTypes.DEFAULT_
     else:
         status_str = "🔴 منقضی شده"
 
-    if (user_record.get("subscription_tier") or "").lower() == "vip":
+    raw_rec_tier = (user_record.get("subscription_tier") or "normal").strip().lower()
+    if raw_rec_tier == "vip":
         pin_tier = "vip"
         tier_badge = "👑 VIP"
-    elif int(user_record.get("traffic_total_bytes") or 0) == 0 and int(user_record.get("traffic_remaining_bytes") or 0) < 0:
+    elif raw_rec_tier == "unlimited":
         pin_tier = "unlimited"
         tier_badge = "♾️ نامحدود دو کاربره"
     else:
@@ -739,8 +736,14 @@ async def fulfill_paid_order(context: ContextTypes.DEFAULT_TYPE, order: dict, tr
     plan = await db.get_plan_by_id(order.get("plan_id"))
     days = plan["days"] if plan else 30
     traffic_gb = plan["traffic_gb"] if plan else 10
-    max_devices = 2  # All bot-created subscriptions are strictly locked to 2 devices
+    max_devices = int(plan.get("max_devices") or 2) if plan else 2
     plan_title = plan["title"] if plan else f"{traffic_gb} گیگابایت - {days} روز"
+
+    # Atomically claim pending order to prevent concurrent double-extension / double-provisioning
+    claimed = await db.claim_order_for_fulfillment(uid)
+    if not claimed:
+        latest = await db.get_order_by_uid(uid)
+        return bool(latest and latest.get("status") == "paid")
 
     target_pin = order.get("target_pin")
     is_cumulative = False
@@ -754,6 +757,7 @@ async def fulfill_paid_order(context: ContextTypes.DEFAULT_TYPE, order: dict, tr
         # Extend existing active PIN cumulatively on Worker and remote panels
         res = await worker.extend_user(pin=target_pin, days=days, traffic_gb=traffic_gb)
         if not res or res.get("status") != "success":
+            await db.release_order_claim(uid)
             logger.error(f"Failed to extend PIN {target_pin} for order {uid}")
             return False
 
@@ -763,7 +767,7 @@ async def fulfill_paid_order(context: ContextTypes.DEFAULT_TYPE, order: dict, tr
         new_exp = res.get("new_expires_at")
         exp_str = time.strftime('%Y-%m-%d %H:%M', time.localtime(new_exp)) if new_exp else f"{days} روز اضافه شد"
         total_traffic_bytes = res.get("traffic_total_bytes", 0)
-        total_traffic_gb = round(total_traffic_bytes / (1024**3), 1) if total_traffic_bytes else traffic_gb
+        total_traffic_gb = "نامحدود" if (traffic_gb == 0 and (total_traffic_bytes or 0) == 0) else (round(total_traffic_bytes / (1024**3), 1) if total_traffic_bytes else traffic_gb)
 
         if is_admin_test:
             success_text = (
@@ -865,6 +869,7 @@ async def fulfill_paid_order(context: ContextTypes.DEFAULT_TYPE, order: dict, tr
         )
 
         if not created_user or not created_user.get("pin"):
+            await db.release_order_claim(uid)
             logger.error(f"Failed to auto-provision user on worker for order {uid}")
             return False
 
@@ -955,6 +960,10 @@ async def verify_order_callback(update: Update, context: ContextTypes.DEFAULT_TY
         await query.answer("❌ سفارش یافت نشد.", show_alert=True)
         return
 
+    if order.get("telegram_id") != query.from_user.id and not is_admin(query.from_user.id):
+        await query.answer("⛔ این فاکتور متعلق به حساب کاربری شما نیست.", show_alert=True)
+        return
+
     if order.get("status") == "paid":
         pin = order.get("assigned_pin")
         await query.edit_message_text(
@@ -964,7 +973,12 @@ async def verify_order_callback(update: Update, context: ContextTypes.DEFAULT_TY
         return
 
     verify_res = await hooshpay.verify_invoice(uid)
-    paid = verify_res.get("paid", False)
+    paid = bool(verify_res.get("success", True) and verify_res.get("paid", False))
+    paid_amount = int((verify_res.get("data") or {}).get("amount") or verify_res.get("amount") or order.get("amount_toman") or 0)
+    expected_amount = int(order.get("amount_toman") or 0)
+    if paid and expected_amount > 0 and paid_amount > 0 and paid_amount < expected_amount:
+        logger.warning(f"Amount mismatch for order {uid}: paid={paid_amount} expected={expected_amount}")
+        paid = False
 
     if paid:
         tracking_code = (
@@ -2227,6 +2241,19 @@ async def admin_callback_router(update: Update, context: ContextTypes.DEFAULT_TY
         )
 
         worker_res = await worker.delete_user(pin)
+        worker_ok = bool(worker_res and worker_res.get("status") in ("deleted", "success"))
+        if not worker_ok:
+            logger.warning(f"Remote delete failed or unconfirmed for PIN {pin}: {worker_res}")
+            await query.edit_message_text(
+                f"⚠️ <b>حذف از سرور مرکزی تایید نشد!</b>\nکد: <code>{pin}</code>\n"
+                "دیتابیس محلی دست‌نخورده باقی ماند تا با سرور مغایرت پیدا نکند. لطفاً چند لحظه بعد دوباره تلاش کنید.",
+                parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("🔄 تلاش مجدد", callback_data=f"admin_del_confirm:{pin}")],
+                    [InlineKeyboardButton("⚙️ بازگشت به پنل مدیریت", callback_data="admin_dashboard")]
+                ])
+            )
+            return
         db_res = await db.remove_subscription_by_pin(pin)
 
         linked_users = db_res.get("linked_users", [])
@@ -2695,8 +2722,8 @@ async def handle_admin_text_inputs(update: Update, context: ContextTypes.DEFAULT
 
     # 1. Edit Plan Price
     if action == "edit_plan_price":
-        if not norm_digits_text.isdigit():
-            await update.message.reply_text("⚠️ لطفاً فقط عدد (به تومان) وارد کنید:")
+        if not norm_digits_text.isdigit() or int(norm_digits_text) <= 0:
+            await update.message.reply_text("⚠️ لطفاً یک قیمت معتبر (بزرگ‌تر از صفر به تومان) وارد کنید:")
             return True
         pid = state["plan_id"]
         new_price = int(norm_digits_text)
@@ -3407,9 +3434,11 @@ async def text_message_router(update: Update, context: ContextTypes.DEFAULT_TYPE
             )
             return
 
-    # 9. Handle numeric input (10-digit or 8-digit PIN)
-    digits_only = re.sub(r'\D', '', raw_text)
-    if len(digits_only) in (8, 10):
+    # 9. Handle numeric input (10-digit or 8-digit PIN; normalize Persian/Arabic digits first)
+    persian_trans = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+    norm_raw = raw_text.translate(persian_trans)
+    digits_only = re.sub(r'[^0-9]', '', norm_raw)
+    if len(digits_only) in (8, 10) and re.fullmatch(r'[\s\-\u200c0-9]+', norm_raw.strip()):
         if state == "waiting_for_renew_pin":
             await handle_renew_pin_input(update, context, digits_only)
             return
@@ -3442,7 +3471,10 @@ async def auto_check_pending_invoices(context: ContextTypes.DEFAULT_TYPE):
             if uid.startswith("ADMIN_"):
                 continue
             verify_res = await hooshpay.verify_invoice(uid)
-            if verify_res.get("paid"):
+            paid_ok = bool(verify_res.get("success", True) and verify_res.get("paid", False))
+            paid_amt = int((verify_res.get("data") or {}).get("amount") or verify_res.get("amount") or order.get("amount_toman") or 0)
+            exp_amt = int(order.get("amount_toman") or 0)
+            if paid_ok and (exp_amt <= 0 or paid_amt <= 0 or paid_amt >= exp_amt):
                 tracking_code = (
                     verify_res.get("data", {}).get("tracking_code")
                     or verify_res.get("tracking_code")

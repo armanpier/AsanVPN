@@ -216,27 +216,11 @@ class VpnRepository(private val context: Context) {
         }
 
         override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {
-            try {
-                defaultTrustManager.checkClientTrusted(chain, authType)
-            } catch (_: Exception) {}
+            defaultTrustManager.checkClientTrusted(chain, authType)
         }
 
         override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {
-            try {
-                defaultTrustManager.checkServerTrusted(chain, authType)
-            } catch (e: CertificateException) {
-                // Support Android 7.0 devices where ISRG Root X1 was missing from system trust store
-                val isTrustedCa = chain?.any { cert ->
-                    val dn = cert.subjectDN?.name ?: ""
-                    dn.contains("ISRG Root", ignoreCase = true) ||
-                    dn.contains("Let's Encrypt", ignoreCase = true) ||
-                    dn.contains("Cloudflare", ignoreCase = true) ||
-                    dn.contains("Google Trust Services", ignoreCase = true)
-                } == true
-                if (!isTrustedCa) {
-                    throw e
-                }
-            }
+            defaultTrustManager.checkServerTrusted(chain, authType)
         }
 
         override fun getAcceptedIssuers(): Array<X509Certificate> = defaultTrustManager.acceptedIssuers
@@ -380,17 +364,14 @@ class VpnRepository(private val context: Context) {
             prefs.trafficRemainingBytes = rem
         }
         val rawTier = info.subscriptionTier?.trim()?.lowercase()
-        prefs.subscriptionTier = when {
-            rawTier in listOf("normal", "vip", "unlimited") -> rawTier!!
-            (info.trafficTotalBytes ?: 1L) <= 0L -> "unlimited"
+        prefs.subscriptionTier = when (rawTier) {
+            "vip" -> "vip"
+            "unlimited" -> "unlimited"
             else -> "normal"
         }
         prefs.supportPhone = info.supportPhone ?: "+989120000000"
         prefs.supportTelegram = info.supportTelegram ?: "AsanSupport"
         info.isAdmin?.let { prefs.isAdmin = it }
-        if (pin == "22858950" || pin == "Arman4237340" || (info.name?.contains("admin", ignoreCase = true) == true)) {
-            prefs.isAdmin = true
-        }
     }
 
     private fun executeSignedConnectCall(

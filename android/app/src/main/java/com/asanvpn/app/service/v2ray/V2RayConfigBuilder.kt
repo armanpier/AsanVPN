@@ -35,8 +35,9 @@ object V2RayConfigBuilder {
             else -> aetherPsiphonSocksPort
         }
         val aetherActive = (useAetherAsPrimary || isAetherNode) && effectiveAetherSocksPort > 0
-        // Normal & VIP tiers route Gemini over GoGuard VIP servers (even on serverless); Unlimited routes everything via Psiphon.
-        val allowGuard = !isTvMode && !isUnlimitedTier && (geminiGuardEnabled || aetherActive)
+        // Normal & VIP tiers route Gemini over GoGuard VIP only when Gemini VIP is enabled.
+        // In serverless/Eco mode with Gemini VIP OFF, traffic routes via Aether -> Gemini-compatible Psiphon (US/CA).
+        val allowGuard = !isTvMode && !isUnlimitedTier && geminiGuardEnabled
         val allowPsiphon = !isTvMode && psiphonEnabled && !(aetherActive && aetherPsiphonSocksPort > 0 && isAetherNode)
         val activeGuardNode = resolveGuardGeminiNode(node, guardGeminiNodes, allowGuard)
         val useGuardForGemini = activeGuardNode != null

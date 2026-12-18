@@ -39,9 +39,9 @@ DASHBOARD_HTML_PATH = "/etc/asanvpn/dashboard.html"
 ADMIN_PASSWORD = "Arman4237340"
 SUPPORT_PHONE = "+989120000000"
 SUPPORT_TELEGRAM = "AsanSupport"
-APP_VERSION = "1.4.9"
-APP_VERSION_CODE = 115
-GITHUB_APK_URL = "https://github.com/armanpier/AsanVPN/releases/download/v1.4.9/AsanVPN-v1.4.9-universal.apk"
+APP_VERSION = "1.4.10"
+APP_VERSION_CODE = 116
+GITHUB_APK_URL = "https://github.com/armanpier/AsanVPN/releases/download/v1.4.10/AsanVPN-v1.4.10-universal.apk"
 EDGE_SECRET = "asanvpn-edge-internal-secret-2026"
 CLIENT_HMAC_SECRET = "AsanVpn_HmacSec_2026_SecureKey_9f8b2c"
 
@@ -526,13 +526,12 @@ def sanitize_and_store_telemetry_report(raw_body: dict, now_ts: int = None) -> d
     return report
 
 def generate_secure_10digit_pin(existing_checker) -> str:
-    import random
     for _ in range(500):
-        cand = str(random.randint(1000000000, 9999999999))
+        cand = str(1000000000 + secrets.randbelow(9000000000))
         if is_secure_10digit_pin(cand) and not existing_checker(cand):
             return cand
     while True:
-        cand = str(random.randint(1000000000, 9999999999))
+        cand = str(1000000000 + secrets.randbelow(9000000000))
         if not existing_checker(cand):
             return cand
 
@@ -1565,20 +1564,24 @@ def get_panel_jwt_token(panel_url: str, username: str, password: str, force_refr
     return ""
 
 def parse_expire_to_epoch(exp_val) -> int:
-    """Safely converts ISO-8601 strings ('2027-09-18T13:32:22Z'), numbers, or None to Unix epoch timestamp."""
+    """Safely converts ISO-8601 strings ('2027-09-18T13:32:22Z'), ms/s numbers, or None to Unix epoch seconds."""
     if not exp_val:
         return 0
     if isinstance(exp_val, (int, float)):
-        return int(exp_val)
+        v = int(exp_val)
+        return v // 1000 if v > 10**12 else v
     if isinstance(exp_val, str):
         exp_str = exp_val.strip()
         if not exp_str or exp_str.lower() in ["none", "null", "0"]:
             return 0
         if exp_str.isdigit():
-            return int(exp_str)
+            v = int(exp_str)
+            return v // 1000 if v > 10**12 else v
         try:
-            from datetime import datetime
+            from datetime import datetime, timezone
             dt = datetime.fromisoformat(exp_str.replace("Z", "+00:00"))
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
             return int(dt.timestamp())
         except Exception:
             try:
@@ -2443,17 +2446,10 @@ def _normalize_subscription_tier(user_data: dict) -> str:
     if not isinstance(user_data, dict):
         return "normal"
     raw = str(user_data.get("subscription_tier") or user_data.get("tier") or "").strip().lower()
-    if raw in ("vip", "unlimited"):
+    if raw in ("normal", "vip", "unlimited"):
         return raw
-    if "traffic_total_bytes" in user_data:
-        try:
-            tot = int(user_data.get("traffic_total_bytes") or 0)
-            rem = user_data.get("traffic_remaining_bytes")
-            rem_i = int(rem) if rem is not None else -1
-            if tot <= 0 and rem_i < 0:
-                return "unlimited"
-        except Exception:
-            pass
+    # Never infer 'unlimited' tier solely from traffic_total_bytes == 0;
+    # users explicitly in 'normal' with unlimited traffic MUST stay in 'normal'.
     return "normal"
 
 
@@ -2900,19 +2896,20 @@ class Database:
             row = cur.fetchone()
             return row[0] if row else None
 
-    def put(self, key, value):
+    def put(self, key, value, sync_3xui: bool = False):
         with self._lock, self.conn:
             self.conn.execute("""
                 INSERT INTO kv_store (key, value, updated_at)
                 VALUES (?, ?, ?)
                 ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at
             """, (key, value, int(time.time())))
-        # Auto-sync to local 3X-UI if this is a user record
-        if isinstance(key, str) and (len(key) == 8 or len(key) == 10) and key.isdigit():
+        # Only run synchronous local 3X-UI sync when explicitly requested (quota/expiry/active/panel edits),
+        # never on hot-path connect/session/device_last_seen updates.
+        if sync_3xui and isinstance(key, str) and (len(key) == 8 or len(key) == 10) and key.isdigit():
             try:
                 sync_3xui_sqlite(value)
-            except Exception:
-                pass
+            except Exception as e:
+                logging.warning(f"[3X-UI] Explicit sync failed for {key}: {e}")
 
     def delete(self, key):
         with self._lock, self.conn:
@@ -2991,12 +2988,24 @@ class Database:
         return res
 
     def dump_to_backup_file(self):
-        """Atomically dumps the entire database key-value store to BACKUP_PATH (data.json)."""
+        """Atomically dumps the entire database key-value store to BACKUP_PATH (data.json), omitting ephemeral cached_nodes."""
         try:
             all_kv = self.get_all_kv()
+            compact_kv = {}
+            for k, v in all_kv.items():
+                if isinstance(k, str) and k.isdigit() and len(k) in (8, 10):
+                    try:
+                        parsed_u = json.loads(v) if isinstance(v, str) else v
+                        if isinstance(parsed_u, dict) and "cached_nodes" in parsed_u:
+                            parsed_u = {uk: uv for uk, uv in parsed_u.items() if uk != "cached_nodes"}
+                            compact_kv[k] = json.dumps(parsed_u, ensure_ascii=False)
+                            continue
+                    except Exception:
+                        pass
+                compact_kv[k] = v
             tmp_path = BACKUP_PATH + ".tmp"
             with open(tmp_path, "w", encoding="utf-8") as f:
-                json.dump(all_kv, f, ensure_ascii=False, indent=2)
+                json.dump(compact_kv, f, ensure_ascii=False, indent=2)
             os.replace(tmp_path, BACKUP_PATH)
         except Exception as e:
             logging.error(f"[Database] Failed to dump backup to {BACKUP_PATH}: {e}")
@@ -3297,8 +3306,8 @@ def run_traffic_sync_cycle(force_min_baseline: bool = False):
                             changed = True
                         except Exception as sync_err:
                             logging.warning(f"[BackgroundSync] Failed panel reconciliation for {pin}: {sync_err}")
-                    else:
-                        # Update baseline snapshots even when remote panels already match within tolerance
+                    elif plan["new_snapshots"] and plan["new_snapshots"] != u.get("panel_usage_snapshots"):
+                        # Update baseline snapshots only when they actually changed
                         changed = True
 
                 # Refresh cached_nodes from assigned subscription URLs for active users
@@ -3373,9 +3382,13 @@ def run_traffic_sync_cycle(force_min_baseline: bool = False):
 
                 if changed:
                     fresh_raw = db.get(pin)
-                    fresh_u = json.loads(fresh_raw) if fresh_raw else {}
+                    # Never resurrect a user deleted while this background cycle was running
+                    if not fresh_raw:
+                        logging.info(f"[BackgroundSync] Skipping write for deleted user {pin}")
+                        continue
+                    fresh_u = json.loads(fresh_raw)
                     if fresh_u.get("updated_at") == pre_edit_ts:
-                        db.put(pin, json.dumps(u, ensure_ascii=False))
+                        db.put(pin, json.dumps(u, ensure_ascii=False), sync_3xui=bool(dirty_pids or extra_panel_mapping or force_min_baseline))
 
             db.dump_to_backup_file()
             try:
@@ -4033,6 +4046,7 @@ def get_live_3xui_nodes_for_user(user_data):
 # ==========================================
 class ThreadedHTTPServer(ThreadingMixIn, HTTPServer):
     daemon_threads = True
+    request_queue_size = 128
 
 
 _SYNTHETIC_TEST_DEVICE_RE = re.compile(
@@ -4092,11 +4106,16 @@ def reconcile_user_devices(user: dict, device_id: str, now: int) -> tuple[bool, 
         return True, max_dev, mutated
 
     if req_dev in seen:
-        last_seen[req_dev] = now
+        prev_seen = safe_int(last_seen.get(req_dev))
+        # Throttle device_last_seen persistence to once per hour to avoid SQLite write churn on every connect/poll
+        should_bump = (prev_seen <= 0) or (now - prev_seen >= 3600)
+        if should_bump:
+            last_seen[req_dev] = now
+            mutated = True
         user["devices"] = cleaned_devices
         user["device_last_seen"] = last_seen
         user["device_id"] = cleaned_devices[0] if cleaned_devices else req_dev
-        return True, max_dev, True
+        return True, max_dev, mutated
 
     # New device connecting
     if max_dev > 0 and len(cleaned_devices) >= max_dev:
@@ -4158,23 +4177,21 @@ class RequestHandler(BaseHTTPRequestHandler):
             qs = urllib.parse.parse_qs(parsed.query)
             token = qs.get("token", [""])[0] or qs.get("admin_token", [""])[0] or qs.get("key", [""])[0]
         token = token.strip()
-        custom_pwd = (db.get("__ADMIN_CUSTOM_PASSWORD__") or ADMIN_PASSWORD).strip()
-        valid_tokens = [custom_pwd, ADMIN_PASSWORD.strip()]
-        if token:
-            for vt in valid_tokens:
-                if hmac.compare_digest(token, vt) or hmac.compare_digest(token.lower(), vt.lower()):
-                    return True
+        stored_custom = db.get("__ADMIN_CUSTOM_PASSWORD__")
+        # Once a custom password is saved in DB, the hardcoded default MUST no longer grant access.
+        expected_pwd = (stored_custom.strip() if (stored_custom and stored_custom.strip()) else ADMIN_PASSWORD.strip())
+        if token and hmac.compare_digest(token, expected_pwd):
+            return True
 
-        # Check authorization cookie
+        # Check authorization cookie (exact case-sensitive constant-time comparison)
         cookie_hdr = self.headers.get("Cookie") or self.headers.get("cookie") or ""
         if "asan_edge_auth=" in cookie_hdr:
             for part in cookie_hdr.split(";"):
                 part = part.strip()
                 if part.startswith("asan_edge_auth="):
-                    cookie_token = part.split("asan_edge_auth=")[1].strip()
-                    for vt in valid_tokens:
-                        if cookie_token and (hmac.compare_digest(cookie_token, vt) or hmac.compare_digest(cookie_token.lower(), vt.lower())):
-                            return True
+                    cookie_token = part.split("asan_edge_auth=", 1)[1].strip()
+                    if cookie_token and hmac.compare_digest(cookie_token, expected_pwd):
+                        return True
         return False
 
     def send_json(self, status_code, data):
@@ -4198,9 +4215,13 @@ class RequestHandler(BaseHTTPRequestHandler):
     def read_json_body(self):
         try:
             length = int(self.headers.get("Content-Length", 0))
-            if length > 0:
+            parsed_path = urllib.parse.urlparse(self.path).path
+            max_bytes = (25 * 1024 * 1024) if parsed_path in ("/api/v1/admin/backup/restore", "/api/v1/admin/backup/import") else (2 * 1024 * 1024)
+            if 0 < length <= max_bytes:
                 raw = self.rfile.read(length).decode("utf-8")
                 return json.loads(raw)
+            elif length > max_bytes:
+                logging.warning(f"[HTTP] Rejected oversized body ({length} bytes) on {parsed_path}")
         except Exception:
             pass
         return {}
@@ -4623,6 +4644,18 @@ class RequestHandler(BaseHTTPRequestHandler):
         path = parsed.path
         body = self.read_json_body()
 
+        # ADMIN: Logout (clears HttpOnly auth cookie)
+        if path == "/api/v1/admin/logout":
+            payload = json.dumps({"success": True, "message": "خروج با موفقیت انجام شد."}, ensure_ascii=False).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Set-Cookie", "asan_edge_auth=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0")
+            self.send_cors_headers()
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+
         # ADMIN: Login
         if path == "/api/v1/admin/login":
             forwarded = self.headers.get("X-Forwarded-For") or ""
@@ -4636,15 +4669,15 @@ class RequestHandler(BaseHTTPRequestHandler):
             if is_locked:
                 return self.send_json(429, {
                     "success": False,
-                    "error": f"تعداد تلاش‌های ناموفق ورود بیش از ۳ بار بوده است. لطفاً {max(1, rem_sec // 60)} دقیقه دیگر تلاش کنید.",
+                    "error": f"تعداد تلاش‌های ناموفق ورود بیش از ۵ بار بوده است. لطفاً {max(1, rem_sec // 60)} دقیقه دیگر تلاش کنید.",
                     "retry_after_seconds": rem_sec
                 })
 
             input_token = str(body.get("token") or body.get("password") or self.headers.get("X-Admin-Token") or "").strip()
-            custom_pwd = (db.get("__ADMIN_CUSTOM_PASSWORD__") or ADMIN_PASSWORD).strip()
-            admin_pwd = ADMIN_PASSWORD.strip()
+            stored_custom = db.get("__ADMIN_CUSTOM_PASSWORD__")
+            expected_pwd = (stored_custom.strip() if (stored_custom and stored_custom.strip()) else ADMIN_PASSWORD.strip())
 
-            is_valid = bool(input_token) and (hmac.compare_digest(input_token, custom_pwd) or hmac.compare_digest(input_token, admin_pwd))
+            is_valid = bool(input_token) and hmac.compare_digest(input_token, expected_pwd)
             if is_valid:
                 clear_rate_limit(admin_ip_key, "")
                 payload = json.dumps({
@@ -4704,12 +4737,14 @@ class RequestHandler(BaseHTTPRequestHandler):
                     traffic_bytes_to_add = int(round(traffic_gb * (1024**3)))
                     current_total = int(user.get("traffic_total_bytes", 0) or 0)
                     current_rem = int(user.get("traffic_remaining_bytes", 0) or 0)
-                    if traffic_gb <= 0 or (current_total == 0 and current_rem < 0):
+                    set_unlimited = bool(body.get("set_unlimited", False))
+                    if set_unlimited or (current_total == 0 and current_rem < 0):
                         user["traffic_total_bytes"] = 0
                         user["traffic_remaining_bytes"] = -1
-                    else:
+                    elif traffic_gb > 0:
                         user["traffic_total_bytes"] = current_total + traffic_bytes_to_add
                         user["traffic_remaining_bytes"] = max(0, current_rem) + traffic_bytes_to_add
+                    # When traffic_gb <= 0 on a finite-quota user (e.g. quick "extend 30 days"), preserve existing quota.
 
                     user["panel_usage_snapshots"] = {}
                     user["updated_at"] = now
@@ -4717,7 +4752,7 @@ class RequestHandler(BaseHTTPRequestHandler):
                         user = sync_user_to_panels(user)
                     except Exception as sync_ext_err:
                         logging.warning(f"Error syncing user to panels on extend: {sync_ext_err}")
-                    db.put(pin, json.dumps(user, ensure_ascii=False))
+                    db.put(pin, json.dumps(user, ensure_ascii=False), sync_3xui=True)
                     return self.send_json(200, {
                         "status": "success",
                         "pin": pin,
@@ -4770,8 +4805,15 @@ class RequestHandler(BaseHTTPRequestHandler):
                 is_new_record = not bool(user_record)
                 preserved_name = str(user_record.get("name") or "").strip() if not is_new_record else ""
 
+                _allowed_user_fields = {
+                    "pin", "active", "expires_at", "traffic_total_bytes", "traffic_remaining_bytes",
+                    "max_devices", "panel_ids", "panel_type", "comment", "telegram_id",
+                    "subscription_tier", "tier", "custom_panel_override", "idempotency_key",
+                    "goguard_services", "solidlayer_services", "source", "days", "traffic_gb",
+                    "upstream_sub_url", "upstream_sub_urls", "device_id", "devices",
+                }
                 for k, v in body.items():
-                    if k in ("reset_panel_override", "name"):
+                    if k in ("reset_panel_override", "name") or k not in _allowed_user_fields:
                         continue
                     if v is not None:
                         user_record[k] = v
@@ -5089,13 +5131,13 @@ class RequestHandler(BaseHTTPRequestHandler):
                     return self.send_json(400, {"error": "Invalid backup format. Expected key-value dictionary."})
                 db.import_from_dict(kv_data)
                 db.dump_to_backup_file()
-                # Also ensure all users in DB are synced to panels
+                # Also ensure all users in DB are synced to panels (full records, never stripped summaries!)
                 try:
-                    for u_obj in db.get_all_users():
+                    for u_obj in db.get_all_full_users():
                         u_pin = u_obj.get("pin")
                         if u_pin:
                             synced_u = sync_user_to_panels(u_obj)
-                            db.put(u_pin, json.dumps(synced_u, ensure_ascii=False))
+                            db.put(u_pin, json.dumps(synced_u, ensure_ascii=False), sync_3xui=True)
                 except Exception as sync_all_err:
                     logging.warning(f"Error syncing users across panels: {sync_all_err}")
 
@@ -5213,10 +5255,30 @@ class RequestHandler(BaseHTTPRequestHandler):
                         return self.send_json(500, {"error": str(e)})
                 return self.send_json(404, {"error": "User not found"})
 
-            # ADMIN: Clear all lockouts
+            # ADMIN: Clear single or all lockouts (ALWAYS using full records, never stripped get_all_users!)
             if path in ["/api/v1/admin/clear_all_lockouts", "/api/v1/admin/unlock_rate_limit"]:
-                users = db.get_all_users()
+                req_pin = str(body.get("pin") or "").strip()
+                if path == "/api/v1/admin/unlock_rate_limit" and req_pin:
+                    raw_u = db.get(req_pin)
+                    if not raw_u:
+                        return self.send_json(404, {"success": False, "error": "کاربر یافت نشد."})
+                    u = json.loads(raw_u)
+                    old_dev = u.get("device_id")
+                    old_devs = list(u.get("devices") or [])
+                    u["lockout_cleared"] = True
+                    u["lockout_cleared_at"] = int(time.time())
+                    u["updated_at"] = int(time.time())
+                    if old_dev:
+                        clear_rate_limit(dev_key=f"dev:{old_dev}")
+                    for od in old_devs:
+                        if od:
+                            clear_rate_limit(dev_key=f"dev:{od}")
+                    db.put(req_pin, json.dumps(u, ensure_ascii=False))
+                    return self.send_json(200, {"success": True, "message": f"قفل موقت ۳۰ دقیقه‌ای برای پین {req_pin} برطرف شد."})
+
+                users = db.get_all_full_users()
                 count = 0
+                now_ts = int(time.time())
                 for u in users:
                     pin = u.get("pin")
                     if pin:
@@ -5225,7 +5287,8 @@ class RequestHandler(BaseHTTPRequestHandler):
                         u["device_id"] = None
                         u["devices"] = []
                         u["lockout_cleared"] = True
-                        u["lockout_cleared_at"] = int(time.time())
+                        u["lockout_cleared_at"] = now_ts
+                        u["updated_at"] = now_ts
                         if old_dev:
                             clear_rate_limit(dev_key=f"dev:{old_dev}")
                         for od in old_devs:
@@ -5238,10 +5301,17 @@ class RequestHandler(BaseHTTPRequestHandler):
 
             # ADMIN: Change Password
             if path in ["/api/v1/admin/password", "/api/v1/admin/change_password"]:
-                new_pwd = str(body.get("new_password") or body.get("password") or "").strip()
-                if not new_pwd or len(new_pwd) < 4:
-                    return self.send_json(400, {"error": "Invalid password", "message": "رمز عبور جدید باید حداقل ۴ نویسه باشد."})
+                current_pwd = str(body.get("currentPassword") or body.get("current_password") or "").strip()
+                new_pwd = str(body.get("newPassword") or body.get("new_password") or body.get("password") or "").strip()
+                if current_pwd:
+                    stored_custom = db.get("__ADMIN_CUSTOM_PASSWORD__")
+                    expected_pwd = (stored_custom.strip() if (stored_custom and stored_custom.strip()) else ADMIN_PASSWORD.strip())
+                    if not hmac.compare_digest(current_pwd, expected_pwd):
+                        return self.send_json(403, {"error": "رمز عبور فعلی نادرست است.", "message": "رمز عبور فعلی نادرست است."})
+                if not new_pwd or len(new_pwd) < 6:
+                    return self.send_json(400, {"error": "Invalid password", "message": "رمز عبور جدید باید حداقل ۶ نویسه باشد."})
                 db.put("__ADMIN_CUSTOM_PASSWORD__", new_pwd)
+                db.dump_to_backup_file()
                 return self.send_json(200, {"success": True, "message": "رمز عبور با موفقیت به‌روزرسانی شد."})
 
             # ADMIN: Sync Panels (Manual trigger)
@@ -5453,7 +5523,12 @@ class RequestHandler(BaseHTTPRequestHandler):
                     ]
                     def run_full_cross_push():
                         c_cnt = 0
-                        for u_pin, u_obj in list(user_by_pin.items()):
+                        for u_pin in list(user_by_pin.keys()):
+                            fresh_raw = db.get(u_pin)
+                            if not fresh_raw:
+                                continue
+                            u_obj = json.loads(fresh_raw)
+                            pre_ts = u_obj.get("updated_at")
                             if is_foreign_shadow_name(u_obj.get("name") or "", u_pin):
                                 logging.warning(f"[SyncPanels] Skipping cross-sync for foreign shadow record {u_pin} ({u_obj.get('name')})")
                                 continue
@@ -5470,7 +5545,9 @@ class RequestHandler(BaseHTTPRequestHandler):
                                     synced_u = sync_user_to_panels(u_obj, target_panel_ids=[p_id], allow_create=allow_c)
                                 else:
                                     synced_u = sync_user_to_panels(u_obj, allow_create=allow_c)
-                                db.put(u_pin, json.dumps(synced_u, ensure_ascii=False))
+                                check_raw = db.get(u_pin)
+                                if check_raw and json.loads(check_raw).get("updated_at") == pre_ts:
+                                    db.put(u_pin, json.dumps(synced_u, ensure_ascii=False), sync_3xui=True)
                                 c_cnt += 1
                             except Exception as s_err:
                                 logging.warning(f"Background cross-sync error for {u_pin}: {s_err}")

@@ -218,10 +218,7 @@ class PreferencesManager(context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_IS_CONNECTED, value).apply()
 
     var isAdmin: Boolean
-        get() {
-            if (savedPin == "22858950" || savedPin == "Arman4237340") return true
-            return prefs.getBoolean(KEY_IS_ADMIN, false)
-        }
+        get() = prefs.getBoolean(KEY_IS_ADMIN, false)
         set(value) = prefs.edit().putBoolean(KEY_IS_ADMIN, value).apply()
 
     var isDarkMode: Boolean
@@ -359,11 +356,7 @@ class PreferencesManager(context: Context) {
         }
 
     val isUnlimitedTier: Boolean
-        get() = if (prefs.contains(KEY_SUBSCRIPTION_TIER)) {
-            subscriptionTier == "unlimited"
-        } else {
-            prefs.getLong(KEY_TRAFFIC_TOTAL, 0L) <= 0L
-        }
+        get() = subscriptionTier == "unlimited"
 
     var isTelemetryEnabled: Boolean
         get() = prefs.getBoolean(KEY_TELEMETRY_ENABLED, true)
@@ -475,5 +468,6 @@ class PreferencesManager(context: Context) {
             .remove(KEY_PENDING_REVOKED_STATUS)
             .remove(KEY_PENDING_REVOKED_MESSAGE)
             .apply()
+        NodeMetricsCache.clearAll()
     }
 }

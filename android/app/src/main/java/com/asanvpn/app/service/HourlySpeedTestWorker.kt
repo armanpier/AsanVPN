@@ -24,7 +24,7 @@ class HourlySpeedTestWorker(
 
     override suspend fun doWork(): Result {
         val prefs = PreferencesManager(applicationContext)
-        if (!prefs.isAutoServerMode) {
+        if (!prefs.isAutoServerMode || prefs.isEconomyMode) {
             return Result.success()
         }
         return try {

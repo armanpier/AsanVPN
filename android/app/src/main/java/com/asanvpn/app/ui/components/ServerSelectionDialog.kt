@@ -968,8 +968,8 @@ internal fun sortNodesForServerMenu(
             )
             if (compatCmp != 0) return@sortedWith compatCmp
         }
-        val sa = speedProvider(a)?.takeIf { it > 0.0 } ?: -1.0
-        val sb = speedProvider(b)?.takeIf { it > 0.0 } ?: -1.0
+        val sa = if (a.latencyMs < 0L) -2.0 else (speedProvider(a)?.takeIf { it > 0.0 } ?: -1.0)
+        val sb = if (b.latencyMs < 0L) -2.0 else (speedProvider(b)?.takeIf { it > 0.0 } ?: -1.0)
         val speedCmp = sb.compareTo(sa)
         if (speedCmp != 0) return@sortedWith speedCmp
 

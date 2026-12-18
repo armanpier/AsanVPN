@@ -162,15 +162,15 @@ object V2RayCoreManager {
     }
 
     fun startLoop(configJson: String, tunFd: Int): Boolean {
-        val locked = coreOpLock.tryLock(3500L, TimeUnit.MILLISECONDS)
+        val startTimeoutMs = if (com.asanvpn.app.BuildConfig.IS_TV_EDITION) 20_000L else 14_000L
+        val locked = coreOpLock.tryLock(startTimeoutMs + 2_000L, TimeUnit.MILLISECONDS)
         if (!locked) {
-            Log.w(TAG, "startLoop timed out waiting on coreOpLock; rotating core controller to prevent deadlock")
-            rotateCoreControllerAndWorker("start_lock_timeout")
+            Log.w(TAG, "startLoop timed out waiting on coreOpLock (${startTimeoutMs + 2_000L}ms); aborting overlapping start")
+            return false
         }
         return try {
             val worker = synchronized(workerLock) { coreWorker }
             val controller = getOrCreateCoreController()
-            val startTimeoutMs = if (com.asanvpn.app.BuildConfig.IS_TV_EDITION) 20_000L else 14_000L
             val started = runBoundedWithTimeout(
                 executor = worker,
                 timeoutMs = startTimeoutMs,

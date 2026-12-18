@@ -130,15 +130,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private var launchTunnelWatcherJob: kotlinx.coroutines.Job? = null
+
     private fun launchVpnTunnel(configJson: String) {
         cancelBackgroundProbesForTunnelStability()
+        launchTunnelWatcherJob?.cancel()
         startVpnServiceInternal(configJson)
         val timeoutMs = resolveLaunchTunnelTimeoutMs(
             isEconomyMode = prefs.isEconomyMode,
             isAutoServerMode = prefs.isAutoServerMode,
             selectedRemark = prefs.selectedServerRemark
         )
-        lifecycleScope.launch {
+        launchTunnelWatcherJob = lifecycleScope.launch {
             var sawConnecting = false
             val terminalState = withTimeoutOrNull(timeoutMs) {
                 AsanVpnService.tunnelStatusState.first { state ->
@@ -1293,7 +1296,7 @@ class MainActivity : ComponentActivity() {
                     if (e is CancellationException) throw e
                 }
                 val elapsed = System.currentTimeMillis() - cycleStartMs
-                val sleepMs = (5000L - elapsed).coerceAtLeast(1500L)
+                val sleepMs = (15000L - elapsed).coerceAtLeast(3000L)
                 kotlinx.coroutines.delay(sleepMs)
             }
         }
@@ -1702,7 +1705,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private var isPrioritySwitching = false
+    @Volatile private var isPrioritySwitching = false
 
     private fun checkAndApplyPanelPriorityChange(nodes: List<com.asanvpn.app.data.models.VpnNode>) {
         if (!prefs.isAutoServerMode || isPrioritySwitching) return
@@ -1805,16 +1808,34 @@ class MainActivity : ComponentActivity() {
             isPinLoading = false
 
             result.onSuccess { response ->
+                response.userInfo?.let { info ->
+                    val name = info.name ?: "کاربر گرامی"
+                    val days = info.daysLeft ?: -1
+                    prefs.userName = name
+                    prefs.daysLeft = days
+                    currentUserName = name
+                    currentDaysLeft = days
+                    if (info.trafficTotalBytes != null) {
+                        prefs.trafficTotalBytes = info.trafficTotalBytes
+                        currentTrafficTotal = info.trafficTotalBytes
+                    }
+                    if (info.trafficRemainingBytes != null) {
+                        val rem = if (info.trafficTotalBytes != null && info.trafficTotalBytes <= 0L) -1L else info.trafficRemainingBytes
+                        prefs.trafficRemainingBytes = rem
+                        currentTrafficRemaining = rem
+                    }
+                    val rawTier = info.subscriptionTier?.trim()?.lowercase()
+                    val resolvedTier = when (rawTier) {
+                        "vip" -> "vip"
+                        "unlimited" -> "unlimited"
+                        else -> "normal"
+                    }
+                    prefs.subscriptionTier = resolvedTier
+                    currentSubscriptionTier = resolvedTier
+                }
                 val nodes = response.nodes
                 if (!nodes.isNullOrEmpty()) {
                     availableNodesState = nodes.map { node ->
-                        val speed = com.asanvpn.app.data.NodeMetricsCache.getSpeed(node)
-                        val lat = com.asanvpn.app.data.NodeMetricsCache.getLatency(node)
-                        var updated = node
-                        if (speed != null && speed > 0.0) updated = updated.copy(downloadSpeedMBs = speed)
-                        if (lat != null && lat > 0L && updated.latencyMs <= 0L) updated = updated.copy(latencyMs = lat)
-                        updated
-                    }.map { node ->
                         val speed = com.asanvpn.app.data.NodeMetricsCache.getSpeed(node)
                         val lat = com.asanvpn.app.data.NodeMetricsCache.getLatency(node)
                         var updated = node
@@ -1839,31 +1860,6 @@ class MainActivity : ComponentActivity() {
                     val configJson = buildV2RayConfig(initialNode)
                     prefs.activeV2RayConfig = configJson
                     refreshTopNodesPing(nodes)
-                }
-                response.userInfo?.let { info ->
-                    val name = info.name ?: "کاربر گرامی"
-                    val days = info.daysLeft ?: -1
-                    prefs.userName = name
-                    prefs.daysLeft = days
-                    currentUserName = name
-                    currentDaysLeft = days
-                    if (info.trafficTotalBytes != null) {
-                        prefs.trafficTotalBytes = info.trafficTotalBytes
-                        currentTrafficTotal = info.trafficTotalBytes
-                    }
-                    if (info.trafficRemainingBytes != null) {
-                        val rem = if (info.trafficTotalBytes != null && info.trafficTotalBytes <= 0L) -1L else info.trafficRemainingBytes
-                        prefs.trafficRemainingBytes = rem
-                        currentTrafficRemaining = rem
-                    }
-                    val rawTier = info.subscriptionTier?.trim()?.lowercase()
-                    val resolvedTier = when {
-                        rawTier in listOf("normal", "vip", "unlimited") -> rawTier!!
-                        (info.trafficTotalBytes ?: prefs.trafficTotalBytes) <= 0L -> "unlimited"
-                        else -> "normal"
-                    }
-                    prefs.subscriptionTier = resolvedTier
-                    currentSubscriptionTier = resolvedTier
                 }
                 isPinSuccess = true
                 prefs.failedPinAttempts = 0
@@ -1910,8 +1906,11 @@ class MainActivity : ComponentActivity() {
             AppLogger.logAdmin("User toggled off VPN (state=$connectionState)")
             disconnectVpnService()
         } else {
+            val pin = prefs.savedPin ?: run {
+                connectionState = ConnectionState.DISCONNECTED
+                return
+            }
             connectionState = ConnectionState.CONNECTING
-            val pin = prefs.savedPin ?: return
 
             AppLogger.logUser("🔄 درخواست برقراری ارتباط...")
             val maskedPin = if (pin.length > 2) "***${pin.takeLast(2)}" else "***"
@@ -1944,17 +1943,14 @@ class MainActivity : ComponentActivity() {
                             currentTrafficRemaining = rem
                         }
                         val rawTier = info.subscriptionTier?.trim()?.lowercase()
-                        val resolvedTier = when {
-                            rawTier in listOf("normal", "vip", "unlimited") -> rawTier!!
-                            (info.trafficTotalBytes ?: prefs.trafficTotalBytes) <= 0L -> "unlimited"
+                        val resolvedTier = when (rawTier) {
+                            "vip" -> "vip"
+                            "unlimited" -> "unlimited"
                             else -> "normal"
                         }
                         prefs.subscriptionTier = resolvedTier
                         currentSubscriptionTier = resolvedTier
                         info.isAdmin?.let { prefs.isAdmin = it }
-                        if (pin == "22858950" || pin == "Arman4237340" || (info.name?.contains("admin", ignoreCase = true) == true)) {
-                            prefs.isAdmin = true
-                        }
                     }
 
                     val nodes = response.nodes
@@ -2296,17 +2292,14 @@ class MainActivity : ComponentActivity() {
                     if (!isActive || connectionState != ConnectionState.CONNECTING) return@onFailure
                     if (error is com.asanvpn.app.data.AuthRevokedException) {
                         val status = error.status
-                        if (status == "invalid_pin" || status == "deleted" || status == "disabled") {
+                        if (status == "invalid_pin" || status == "deleted" || status == "disabled" || status == "device_locked") {
+                            // Log out immediately on device_locked too, matching background AsanVpnService for better battery & system stability
                             kickoutRevokedUser(error.message)
                             return@launch
                         } else if (status == "expired" || status == "traffic_exhausted") {
                             expiredReasonState = status
                             isExpired = true
                             connectionState = ConnectionState.DISCONNECTED
-                            return@launch
-                        } else if (status == "device_locked") {
-                            connectionState = ConnectionState.DISCONNECTED
-                            Toast.makeText(this@MainActivity, error.message, Toast.LENGTH_LONG).show()
                             return@launch
                         }
                     }
@@ -2729,7 +2722,7 @@ class MainActivity : ComponentActivity() {
             verifyPinAndSetup(deepLinkPin)
         }
 
-        if (incomingIntent?.getBooleanExtra("mock_connect", false) == true) {
+        if (BuildConfig.DEBUG && incomingIntent?.getBooleanExtra("mock_connect", false) == true) {
             currentPinState = "88605949"
             currentUserName = "کاربر گرامی (آرمان)"
             currentDaysLeft = 29
@@ -2743,7 +2736,7 @@ class MainActivity : ComponentActivity() {
             uploadSpeedState = "۸۲۰ KB/s"
         }
 
-        if (incomingIntent?.getBooleanExtra("mock_update", false) == true) {
+        if (BuildConfig.DEBUG && incomingIntent?.getBooleanExtra("mock_update", false) == true) {
             val isTv = BuildConfig.IS_TV_EDITION
             availableUpdate = AppVersionInfo(
                 versionCode = 6,
