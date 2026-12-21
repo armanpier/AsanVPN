@@ -39,9 +39,9 @@ DASHBOARD_HTML_PATH = "/etc/asanvpn/dashboard.html"
 ADMIN_PASSWORD = "Arman4237340"
 SUPPORT_PHONE = "+989120000000"
 SUPPORT_TELEGRAM = "AsanSupport"
-APP_VERSION = "1.4.10"
-APP_VERSION_CODE = 116
-GITHUB_APK_URL = "https://github.com/armanpier/AsanVPN/releases/download/v1.4.10/AsanVPN-v1.4.10-universal.apk"
+APP_VERSION = "1.4.11"
+APP_VERSION_CODE = 117
+GITHUB_APK_URL = "https://github.com/armanpier/AsanVPN/releases/download/v1.4.11/AsanVPN-v1.4.11-universal.apk"
 EDGE_SECRET = "asanvpn-edge-internal-secret-2026"
 CLIENT_HMAC_SECRET = "AsanVpn_HmacSec_2026_SecureKey_9f8b2c"
 
@@ -524,6 +524,111 @@ def sanitize_and_store_telemetry_report(raw_body: dict, now_ts: int = None) -> d
             existing = existing[-_MAX_TELEMETRY_REPORTS:]
         db.put("__TELEMETRY_LOGS__", json.dumps(existing, ensure_ascii=False))
     return report
+
+BROADCAST_NOTIFICATIONS_KEY = "__CONFIG_BROADCAST_NOTIFICATIONS__"
+_MAX_BROADCAST_NOTIFICATIONS = 50
+_ALLOWED_NOTIFICATION_TIERS = ("all", "normal", "vip", "unlimited")
+_NOTIFICATIONS_LOCK = threading.Lock()
+
+
+def is_tv_client_request(query_params: dict, headers) -> bool:
+    edition_val = str((query_params.get("edition") or [""])[0] or "").strip().lower()
+    if edition_val in ("tv", "androidtv", "android-tv", "googletv", "google-tv"):
+        return True
+    x_ed = str(headers.get("X-Asan-Edition") or "").strip().lower() if headers else ""
+    if x_ed in ("tv", "androidtv", "android-tv", "googletv", "google-tv"):
+        return True
+    ua = str(headers.get("User-Agent") or "") if headers else ""
+    if "AsanVPN-TV" in ua or "-TV" in ua:
+        return True
+    return False
+
+
+def _load_broadcast_notifications() -> list:
+    try:
+        raw = db.get(BROADCAST_NOTIFICATIONS_KEY)
+        items = json.loads(raw) if raw else []
+        if not isinstance(items, list):
+            return []
+        return [x for x in items if isinstance(x, dict) and x.get("id") and x.get("title") and x.get("body")]
+    except Exception:
+        return []
+
+
+def create_broadcast_notification(title: str, body: str, target_tier: str = "all", expires_hours: int = 72) -> dict:
+    clean_title = str(title or "").strip()[:120]
+    clean_body = str(body or "").strip()[:1000]
+    if not clean_title or not clean_body:
+        raise ValueError("عنوان و متن پیام الزامی است.")
+    tier = str(target_tier or "all").strip().lower()
+    if tier not in _ALLOWED_NOTIFICATION_TIERS:
+        tier = "all"
+    now = int(time.time())
+    hrs = max(0, min(24 * 30, safe_int(expires_hours, 72)))
+    expires_at = (now + hrs * 3600) if hrs > 0 else 0
+    item = {
+        "id": f"notif_{now}_{secrets.token_hex(4)}",
+        "title": clean_title,
+        "body": clean_body,
+        "target_tier": tier,
+        "target_edition": "mobile",
+        "created_at": now,
+        "expires_at": expires_at,
+    }
+    with _NOTIFICATIONS_LOCK:
+        items = _load_broadcast_notifications()
+        items.insert(0, item)
+        if len(items) > _MAX_BROADCAST_NOTIFICATIONS:
+            items = items[:_MAX_BROADCAST_NOTIFICATIONS]
+        db.put(BROADCAST_NOTIFICATIONS_KEY, json.dumps(items, ensure_ascii=False))
+    return item
+
+
+def delete_broadcast_notification(notif_id: str) -> bool:
+    nid = str(notif_id or "").strip()
+    if not nid:
+        return False
+    with _NOTIFICATIONS_LOCK:
+        items = _load_broadcast_notifications()
+        new_items = [x for x in items if str(x.get("id") or "") != nid]
+        if len(new_items) == len(items):
+            return False
+        db.put(BROADCAST_NOTIFICATIONS_KEY, json.dumps(new_items, ensure_ascii=False))
+    return True
+
+
+def filter_mobile_notifications(items: list, tier: str = "all", is_tv: bool = False, now: int = None, limit: int = 10) -> list:
+    if is_tv:
+        return []
+    ts = int(now if now is not None else time.time())
+    req_tier = str(tier or "all").strip().lower()
+    if req_tier not in ("normal", "vip", "unlimited"):
+        req_tier = "all"
+    out = []
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("target_edition") or "mobile").strip().lower() == "tv":
+            continue
+        exp = safe_int(item.get("expires_at"), 0)
+        if exp > 0 and exp <= ts:
+            continue
+        t_tier = str(item.get("target_tier") or "all").strip().lower()
+        if t_tier != "all":
+            if req_tier == "all" or t_tier != req_tier:
+                continue
+        out.append({
+            "id": str(item.get("id") or ""),
+            "title": str(item.get("title") or ""),
+            "body": str(item.get("body") or ""),
+            "target_tier": t_tier,
+            "created_at": safe_int(item.get("created_at"), 0),
+            "expires_at": exp,
+        })
+        if len(out) >= limit:
+            break
+    return out
+
 
 def generate_secure_10digit_pin(existing_checker) -> str:
     for _ in range(500):
@@ -4292,6 +4397,20 @@ class RequestHandler(BaseHTTPRequestHandler):
             info = get_app_update_info(abi, edition=("tv" if is_tv_req else edition))
             return self.send_json(200, {**info, "server_time": int(time.time())})
 
+        # CLIENT: Mobile-only broadcast notifications (strictly empty for Android TV)
+        if path == "/api/v1/notifications":
+            qs = urllib.parse.parse_qs(parsed.query)
+            is_tv = is_tv_client_request(qs, self.headers)
+            tier = str((qs.get("tier") or ["all"])[0] or "all").strip().lower()
+            now_ts = int(time.time())
+            items = [] if is_tv else filter_mobile_notifications(_load_broadcast_notifications(), tier=tier, is_tv=False, now=now_ts, limit=10)
+            return self.send_json(200, {
+                "success": True,
+                "edition": "tv" if is_tv else "mobile",
+                "server_time": now_ts,
+                "notifications": items,
+            })
+
         # Free Cloudflare WARP WireGuard profile provisioning for app startup
         if path == "/api/v1/warp":
             wc = get_or_register_warp_profile()
@@ -4480,6 +4599,15 @@ class RequestHandler(BaseHTTPRequestHandler):
             return self.send_json(200, {
                 "total": len(users),
                 "users": users
+            })
+
+        # ADMIN: List mobile broadcast notifications
+        if path == "/api/v1/admin/notifications":
+            if not self.check_admin_auth():
+                return self.send_json(401, {"error": "Unauthorized", "message": "رمز عبور یا توکن مدیریت نامعتبر است"})
+            return self.send_json(200, {
+                "success": True,
+                "notifications": _load_broadcast_notifications(),
             })
 
         # ADMIN: Inspect Privacy-Safe Telemetry Logs & Panel Health
@@ -5569,6 +5697,23 @@ class RequestHandler(BaseHTTPRequestHandler):
                 finally:
                     _SYNC_PANELS_LOCK.release()
 
+            # ADMIN: Publish mobile-only broadcast notification
+            if path == "/api/v1/admin/notifications":
+                try:
+                    notif = create_broadcast_notification(
+                        title=body.get("title", ""),
+                        body=body.get("body", ""),
+                        target_tier=body.get("target_tier", "all"),
+                        expires_hours=body.get("expires_hours", 72),
+                    )
+                except ValueError as ve:
+                    return self.send_json(400, {"success": False, "error": str(ve)})
+                return self.send_json(200, {
+                    "success": True,
+                    "message": "اعلان همگانی برای کاربران موبایل ثبت شد.",
+                    "notification": notif,
+                })
+
             # ADMIN: Configure Sampling Telemetry
             if path == "/api/v1/admin/telemetry/config":
                 cfg = get_telemetry_config()
@@ -6009,6 +6154,17 @@ class RequestHandler(BaseHTTPRequestHandler):
     def do_DELETE(self):
         parsed = urllib.parse.urlparse(self.path)
         path = parsed.path
+        if path == "/api/v1/admin/notifications":
+            if not self.check_admin_auth():
+                return self.send_json(401, {"error": "Unauthorized", "message": "رمز عبور یا توکن مدیریت نامعتبر است"})
+            params = urllib.parse.parse_qs(parsed.query)
+            notif_id = (params.get("id") or [""])[0]
+            if not notif_id:
+                body = self.read_json_body()
+                notif_id = body.get("id", "")
+            if delete_broadcast_notification(notif_id):
+                return self.send_json(200, {"success": True, "message": "اعلان با موفقیت حذف شد."})
+            return self.send_json(404, {"success": False, "error": "اعلان یافت نشد."})
         if path == "/api/v1/admin/telemetry/logs":
             if not self.check_admin_auth():
                 return self.send_json(401, {"error": "Unauthorized", "message": "رمز عبور یا توکن مدیریت نامعتبر است"})

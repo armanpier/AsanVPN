@@ -25,6 +25,8 @@
 -keep class com.asanvpn.app.data.CachedNodeMetric { *; }
 -keep class com.asanvpn.app.util.PanelTelemetrySummary { *; }
 -keep class com.asanvpn.app.util.DiagnosticReportPayload { *; }
+-keep class com.asanvpn.app.util.BroadcastNotificationItem { *; }
+-keep class com.asanvpn.app.util.BroadcastNotificationsResponse { *; }
 -keepclassmembers class * {
     @com.google.gson.annotations.SerializedName <fields>;
 }

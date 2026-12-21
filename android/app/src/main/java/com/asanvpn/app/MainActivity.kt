@@ -16,12 +16,14 @@ import com.asanvpn.app.data.PreferencesManager
 import com.asanvpn.app.data.VpnRepository
 import com.asanvpn.app.data.models.ConnectionState
 import com.asanvpn.app.service.AsanVpnService
+import com.asanvpn.app.service.BroadcastNotificationWorker
 import com.asanvpn.app.service.HourlySpeedTestWorker
 import com.asanvpn.app.service.PingTester
 import com.asanvpn.app.ui.components.UpdateDialog
 import com.asanvpn.app.ui.components.ShareAppDialog
 import com.asanvpn.app.ui.screens.ConnectScreen
 import com.asanvpn.app.util.AppLogger
+import com.asanvpn.app.util.BroadcastNotificationManager
 import com.asanvpn.app.ui.screens.ExpiredScreen
 import com.asanvpn.app.ui.screens.PinScreen
 import com.asanvpn.app.ui.theme.AsanVpnTheme
@@ -101,6 +103,19 @@ class MainActivity : ComponentActivity() {
     @Volatile
     private var isAppInForeground: Boolean = false
     private var foregroundLatencyJob: Job? = null
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted && BroadcastNotificationManager.isMobileEligible(this)) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                BroadcastNotificationManager.checkAndShowNotifications(
+                    context = applicationContext,
+                    minIntervalMs = 0L
+                )
+            }
+        }
+    }
 
     private val vpnPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -314,6 +329,29 @@ class MainActivity : ComponentActivity() {
             HourlySpeedTestWorker.schedule(applicationContext)
         } else {
             HourlySpeedTestWorker.cancel(applicationContext)
+        }
+
+        // Mobile-only broadcast notification polling & one-time Android 13+ permission prompt
+        if (!isTvMode() && BroadcastNotificationManager.isMobileEligible(applicationContext)) {
+            BroadcastNotificationManager.ensureChannel(applicationContext)
+            BroadcastNotificationWorker.schedule(applicationContext)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                !prefs.hasAskedNotificationPermission &&
+                !BroadcastNotificationManager.hasNotificationPermission(applicationContext)
+            ) {
+                prefs.hasAskedNotificationPermission = true
+                runCatching {
+                    notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+            lifecycleScope.launch(Dispatchers.IO) {
+                BroadcastNotificationManager.checkAndShowNotifications(
+                    context = applicationContext,
+                    minIntervalMs = 60_000L
+                )
+            }
+        } else {
+            BroadcastNotificationWorker.cancel(applicationContext)
         }
 
         if (availableNodesState.isNotEmpty()) {
@@ -1102,6 +1140,16 @@ class MainActivity : ComponentActivity() {
         // Check for updates on resume immediately
         if (!isUpdateDownloading && !showUpdateDialog && !isUpdateDownloadComplete) {
             triggerCheckForUpdate(manual = false)
+        }
+
+        // Mobile-only broadcast notification check on resume (throttled to 5 min)
+        if (!isTvMode() && BroadcastNotificationManager.isMobileEligible(applicationContext)) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                BroadcastNotificationManager.checkAndShowNotifications(
+                    context = applicationContext,
+                    minIntervalMs = 5L * 60_000L
+                )
+            }
         }
     }
 

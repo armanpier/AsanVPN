@@ -254,6 +254,10 @@
           <i class="fa-solid fa-tv"></i>
           <span class="hidden md:inline">دانلود TV APK</span>
         </a>
+        <button onclick="openNotificationsModal()" title="ارسال پیام اعلان همگانی برای کاربران موبایل (غیرفعال روی تلویزیون)" class="bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-500/30 text-emerald-300 text-xs font-medium p-1.5 sm:px-3 sm:py-2 rounded-xl transition flex items-center gap-1">
+          <i class="fa-solid fa-bell"></i>
+          <span class="hidden md:inline">اعلان همگانی</span>
+        </button>
         <button onclick="openAppUpdateModal()" title="تنظیمات نسخه و نحوه انتشار آپدیت برنامه (اجباری / اختیاری)" class="bg-cyan-600/20 hover:bg-cyan-600/30 border border-cyan-500/30 text-cyan-300 text-xs font-medium p-1.5 sm:px-3 sm:py-2 rounded-xl transition flex items-center gap-1">
           <i class="fa-solid fa-cloud-arrow-up"></i>
           <span class="hidden md:inline">تنظیمات آپدیت</span>
@@ -2989,6 +2993,147 @@
         if (navLbl) navLbl.innerText = `دانلود APK (${ver})`;
       } catch (_) {}
     })();
+
+    async function openNotificationsModal() {
+      const renderNotifList = (items) => {
+        const nowSec = Math.floor(Date.now() / 1000);
+        const tierLabel = { all: 'همه کاربران موبایل', normal: 'عادی', vip: 'VIP', unlimited: 'نامحدود' };
+        if (!Array.isArray(items) || items.length === 0) {
+          return '<div class="text-xs text-slate-500 text-center py-4">هنوز اعلان همگانی ثبت نشده است.</div>';
+        }
+        return items.map(n => {
+          const dt = n.created_at ? new Date(n.created_at * 1000).toLocaleString('fa-IR') : '';
+          const exp = Number(n.expires_at || 0);
+          const isExpired = exp > 0 && exp <= nowSec;
+          const badge = isExpired
+            ? '<span class="px-2 py-0.5 rounded bg-slate-700 text-slate-300 text-[10px]">منقضی شده</span>'
+            : '<span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px]">فعال</span>';
+          const expTxt = exp > 0 ? ('انقضا: ' + new Date(exp * 1000).toLocaleString('fa-IR')) : 'بدون انقضا';
+          return `<div class="p-3 rounded-xl bg-slate-900/90 border border-slate-800 space-y-1.5 text-right text-xs">
+            <div class="flex items-start justify-between gap-2">
+              <div class="space-y-0.5 min-w-0">
+                <div class="font-bold text-white break-words">${escHtml(n.title)}</div>
+                <div class="text-slate-300 whitespace-pre-wrap break-words">${escHtml(n.body)}</div>
+              </div>
+              <button onclick="deleteBroadcastNotification('${escHtml(n.id)}')" class="shrink-0 px-2 py-1 rounded-lg bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/30 text-rose-300 text-[11px]">حذف</button>
+            </div>
+            <div class="flex flex-wrap items-center gap-2 pt-1 text-[10px] text-slate-400">
+              ${badge}
+              <span class="px-2 py-0.5 rounded bg-indigo-500/15 text-indigo-300">📱 ${escHtml(tierLabel[n.target_tier] || 'همه')}</span>
+              <span>${escHtml(dt)}</span>
+              <span>• ${escHtml(expTxt)}</span>
+            </div>
+          </div>`;
+        }).join('');
+      };
+
+      Swal.fire({ title: 'در حال بارگذاری اعلان‌ها...', didOpen: () => Swal.showLoading(), allowOutsideClick: false });
+      let items = [];
+      try {
+        const { ok, data } = await fetchJson('/api/v1/admin/notifications', {
+          headers: { 'X-Admin-Token': currentToken }
+        });
+        if (!ok || !data || data.success === false) {
+          Swal.fire({ icon: 'error', title: 'خطا', text: (data && data.error) || 'خطا در دریافت اعلان‌ها' });
+          return;
+        }
+        items = data.notifications || [];
+      } catch (e) {
+        Swal.fire({ icon: 'error', title: 'خطا', text: e.message });
+        return;
+      }
+
+      const res = await Swal.fire({
+        title: '📢 اعلان همگانی (مخصوص موبایل)',
+        width: '680px',
+        html: `<div class="text-right space-y-4 max-h-[70vh] overflow-y-auto px-1">
+          <div class="p-3 rounded-xl bg-slate-900/70 border border-slate-800 space-y-3">
+            <div class="text-[11px] text-emerald-300">📱 این اعلان به صورت نوتیفیکیشن سیستم فقط روی گوشی‌های موبایل نمایش داده می‌شود (در نسخه Android TV غیرفعال است).</div>
+            <div>
+              <label class="block text-xs text-slate-300 mb-1">عنوان اعلان</label>
+              <input id="notif-title" type="text" maxlength="120" placeholder="مثال: سرورهای جدید اضافه شدند!" class="w-full rounded-xl bg-slate-950 border border-slate-700 text-white px-3 py-2 text-xs">
+            </div>
+            <div>
+              <label class="block text-xs text-slate-300 mb-1">متن پیام</label>
+              <textarea id="notif-body" rows="3" maxlength="1000" placeholder="متن پیام همگانی برای کاربران موبایل..." class="w-full rounded-xl bg-slate-950 border border-slate-700 text-white px-3 py-2 text-xs"></textarea>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div>
+                <label class="block text-xs text-slate-300 mb-1">مخاطبین هدف</label>
+                <select id="notif-tier" class="w-full rounded-xl bg-slate-950 border border-slate-700 text-white px-3 py-2 text-xs">
+                  <option value="all">همه کاربران موبایل</option>
+                  <option value="normal">فقط کاربران عادی</option>
+                  <option value="vip">فقط کاربران VIP</option>
+                  <option value="unlimited">فقط کاربران نامحدود</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-xs text-slate-300 mb-1">مدت نمایش / انقضا</label>
+                <select id="notif-expiry" class="w-full rounded-xl bg-slate-950 border border-slate-700 text-white px-3 py-2 text-xs">
+                  <option value="72" selected>۳ روز (۷۲ ساعت)</option>
+                  <option value="24">۱ روز (۲۴ ساعت)</option>
+                  <option value="6">۶ ساعت</option>
+                  <option value="168">۷ روز</option>
+                  <option value="0">بدون انقضا</option>
+                </select>
+              </div>
+            </div>
+          </div>
+          <div class="space-y-2">
+            <div class="text-xs font-bold text-slate-300">اعلان‌های ارسال‌شده (${items.length})</div>
+            <div id="notif-history-list" class="space-y-2">${renderNotifList(items)}</div>
+          </div>
+        </div>`,
+        showCancelButton: true,
+        confirmButtonText: 'ارسال اعلان به کاربران موبایل',
+        confirmButtonColor: '#10b981',
+        cancelButtonText: 'بستن',
+        preConfirm: () => {
+          const title = (document.getElementById('notif-title')?.value || '').trim();
+          const body = (document.getElementById('notif-body')?.value || '').trim();
+          const target_tier = document.getElementById('notif-tier')?.value || 'all';
+          const expires_hours = parseInt(document.getElementById('notif-expiry')?.value || '0', 10) || 0;
+          if (!title || !body) {
+            Swal.showValidationMessage('لطفاً عنوان و متن پیام را وارد کنید.');
+            return false;
+          }
+          return { title, body, target_tier, expires_hours };
+        }
+      });
+
+      if (res.isConfirmed && res.value) {
+        try {
+          const { ok, data } = await fetchJson('/api/v1/admin/notifications', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'X-Admin-Token': currentToken },
+            body: JSON.stringify(res.value)
+          });
+          if (ok && data.success) {
+            Swal.fire({ icon: 'success', title: 'منتشر شد!', text: data.message || 'اعلان برای کاربران موبایل ارسال شد.', timer: 1800, showConfirmButton: false });
+          } else {
+            Swal.fire({ icon: 'error', title: 'خطا', text: (data && data.error) || 'خطا در ارسال اعلان' });
+          }
+        } catch (e) {
+          Swal.fire({ icon: 'error', title: 'خطا', text: e.message });
+        }
+      }
+    }
+
+    async function deleteBroadcastNotification(notifId) {
+      try {
+        const { ok, data } = await fetchJson('/api/v1/admin/notifications?id=' + encodeURIComponent(notifId), {
+          method: 'DELETE',
+          headers: { 'X-Admin-Token': currentToken }
+        });
+        if (ok && data.success) {
+          openNotificationsModal();
+        } else {
+          Swal.fire({ icon: 'error', title: 'خطا', text: (data && data.error) || 'خطا در حذف اعلان' });
+        }
+      } catch (e) {
+        Swal.fire({ icon: 'error', title: 'خطا', text: e.message });
+      }
+    }
 
     async function openTelemetryModal() {
       const telEsc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));

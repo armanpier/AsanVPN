@@ -756,6 +756,42 @@ class VpnRepository(private val context: Context) {
         }
     }
 
+    suspend fun fetchBroadcastNotifications(tier: String): List<com.asanvpn.app.util.BroadcastNotificationItem> =
+        withContext(Dispatchers.IO) {
+            if (com.asanvpn.app.BuildConfig.IS_TV_EDITION) return@withContext emptyList()
+            val cleanTier = tier.trim().lowercase().let {
+                if (it in setOf("normal", "vip", "unlimited")) it else "normal"
+            }
+            for (httpClient in clientsForRequest()) {
+                for (baseUrl in activeEndpoints()) {
+                    try {
+                        val req = Request.Builder()
+                            .url("$baseUrl/api/v1/notifications?edition=mobile&tier=$cleanTier")
+                            .get()
+                            .header("User-Agent", "AsanVPN-Android/${com.asanvpn.app.BuildConfig.VERSION_NAME}")
+                            .header("X-Asan-Edition", "mobile")
+                            .build()
+                        httpClient.newCall(req).execute().use { resp ->
+                            if (resp.isSuccessful) {
+                                val raw = resp.body?.string()
+                                if (!raw.isNullOrBlank()) {
+                                    val parsed = gson.fromJson(
+                                        raw,
+                                        com.asanvpn.app.util.BroadcastNotificationsResponse::class.java
+                                    )
+                                    if (parsed?.success == true && parsed.edition.lowercase() != "tv") {
+                                        return@withContext parsed.notifications ?: emptyList()
+                                    }
+                                }
+                            }
+                        }
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+            emptyList()
+        }
+
     private fun cleanNodeRemarks(nodes: List<VpnNode>): List<VpnNode> =
         nodes.map { n ->
             val cr = com.asanvpn.app.data.models.cleanNodeRemark(n.remark)

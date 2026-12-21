@@ -1455,6 +1455,18 @@ class AsanVpnService : VpnService() {
                             }
                         }
 
+                        // Mobile-only broadcast notification polling while tunnel is active (10m throttle)
+                        if (isRunning && isActive && !isTvMode() &&
+                            com.asanvpn.app.util.BroadcastNotificationManager.isMobileEligible(applicationContext)
+                        ) {
+                            runCatching {
+                                com.asanvpn.app.util.BroadcastNotificationManager.checkAndShowNotifications(
+                                    context = applicationContext,
+                                    minIntervalMs = 10L * 60_000L
+                                )
+                            }
+                        }
+
                         // Hourly 1 MB speed test across top 10 lowest-latency links while Auto mode (non-Eco) is active
                         if (isRunning && isActive && prefs.isAutoServerMode &&
                             !prefs.isEconomyMode && !shouldUseAetherAsPrimaryNow() &&

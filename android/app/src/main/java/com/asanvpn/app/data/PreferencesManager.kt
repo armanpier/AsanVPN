@@ -147,6 +147,10 @@ class PreferencesManager(context: Context) {
         private const val KEY_TLS_FRAGMENT_FALLBACK = "tls_fragment_fallback_enabled"
         private const val KEY_ECONOMY_MODE = "economy_mode_enabled"
         private const val KEY_DEFAULTS_V146_MIGRATED = "defaults_v146_migrated"
+        private const val KEY_SEEN_NOTIFICATION_IDS = "seen_broadcast_notification_ids"
+        private const val KEY_LAST_NOTIF_CHECK_AT = "last_broadcast_notification_check_at_ms"
+        private const val KEY_NOTIF_PERMISSION_ASKED = "notification_permission_asked_once"
+        private const val MAX_SEEN_NOTIFICATION_IDS = 100
 
         fun defaultRevocationMessage(status: String): String = when (status) {
             "disabled" -> "اشتراک شما توسط مدیر غیرفعال شده است. برای خرید اشتراک جدید به ربات تلگرام مراجعه کنید."
@@ -407,6 +411,40 @@ class PreferencesManager(context: Context) {
     var isEconomyMode: Boolean
         get() = prefs.getBoolean(KEY_ECONOMY_MODE, defaultIsTv)
         set(value) = prefs.edit().putBoolean(KEY_ECONOMY_MODE, value).apply()
+
+    var lastNotificationCheckAtMs: Long
+        get() = prefs.getLong(KEY_LAST_NOTIF_CHECK_AT, 0L)
+        set(value) = prefs.edit().putLong(KEY_LAST_NOTIF_CHECK_AT, value).apply()
+
+    var hasAskedNotificationPermission: Boolean
+        get() = prefs.getBoolean(KEY_NOTIF_PERMISSION_ASKED, false)
+        set(value) = prefs.edit().putBoolean(KEY_NOTIF_PERMISSION_ASKED, value).apply()
+
+    val seenNotificationIds: List<String>
+        get() {
+            val raw = prefs.getString(KEY_SEEN_NOTIFICATION_IDS, "").orEmpty()
+            if (raw.isBlank()) return emptyList()
+            return raw.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        }
+
+    fun markNotificationsSeen(ids: Collection<String>) {
+        if (ids.isEmpty()) return
+        val merged = LinkedHashSet<String>()
+        merged.addAll(seenNotificationIds)
+        ids.forEach { id ->
+            val clean = id.trim()
+            if (clean.isNotEmpty()) {
+                merged.remove(clean)
+                merged.add(clean)
+            }
+        }
+        val capped = if (merged.size > MAX_SEEN_NOTIFICATION_IDS) {
+            merged.toList().takeLast(MAX_SEEN_NOTIFICATION_IDS)
+        } else {
+            merged.toList()
+        }
+        prefs.edit().putString(KEY_SEEN_NOTIFICATION_IDS, capped.joinToString(",")).apply()
+    }
 
     fun setPendingRevocation(status: String, message: String) {
         prefs.edit()
