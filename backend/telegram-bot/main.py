@@ -629,6 +629,15 @@ async def ask_renew_pin(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif update.callback_query:
         await update.callback_query.edit_message_text(text, reply_markup=keyboard, parse_mode=ParseMode.HTML)
 
+def _format_subscription_tier_badge(raw_tier: str, max_devices: int = 2) -> str:
+    """Return a user-friendly Persian label for a subscription_tier value."""
+    norm = str(raw_tier or "normal").strip().lower()
+    if norm == "vip":
+        return "👑 VIP"
+    if norm == "unlimited":
+        return "♾️ نامحدود دو کاربره" if max_devices == 2 else "♾️ نامحدود"
+    return "⚡ عادی"
+
 def _mask_account_name(name: str) -> str:
     """Mask an account name for privacy when another Telegram user recharges a PIN."""
     clean = str(name or "").strip()
@@ -1738,8 +1747,13 @@ async def show_admin_del_pin_card(update: Update, context: ContextTypes.DEFAULT_
             traffic_str = f"<b>{used_gb} GB مصرفی</b> از {tot_gb} GB ({rem_gb} GB مانده)"
 
         devices = user_record.get("devices", [])
-        max_dev = user_record.get("max_devices", 2)
-        dev_str = f"<b>{len(devices)} از {max_dev} دستگاه فعال</b>"
+        raw_max_dev = user_record.get("max_devices", 2)
+        max_dev = 2 if raw_max_dev is None else int(raw_max_dev)
+        dev_str = (
+            f"<b>نامحدود ({len(devices)} دستگاه فعال)</b>"
+            if max_dev <= 0
+            else f"<b>{len(devices)} از {max_dev} دستگاه فعال</b>"
+        )
 
         panel_mappings = user_record.get("remote_panel_mappings", {})
         if isinstance(panel_mappings, dict) and panel_mappings:
@@ -1749,6 +1763,7 @@ async def show_admin_del_pin_card(update: Update, context: ContextTypes.DEFAULT_
 
         active = user_record.get("active", True)
         status_icon = "🟢 فعال" if active else "🔴 غیرفعال / منقضی"
+        tier_badge = _format_subscription_tier_badge(user_record.get("subscription_tier"), max_dev)
 
         text = (
             "⚠️ <b>بررسی و تأییدیه حذف اشتراک:</b>\n"
@@ -1756,6 +1771,7 @@ async def show_admin_del_pin_card(update: Update, context: ContextTypes.DEFAULT_
             f"🔑 <b>کد اختصاصی اشتراک (PIN):</b> <code>{clean_pin}</code>\n"
             f"👤 <b>نام کاربر / برچسب:</b> {name}\n"
             f"🆔 <b>آیدی تلگرام مرتبط:</b> {linked_tids_str}\n"
+            f"📦 <b>نوع اشتراک:</b> {tier_badge}\n"
             f"⚡️ <b>وضعیت اتصال:</b> {status_icon}\n"
             f"📊 <b>حجم ترافیک:</b> {traffic_str}\n"
             f"⏳ <b>اعتبار زمانی:</b> {exp_str}\n"
@@ -3171,8 +3187,16 @@ async def show_user_status_flow(update: Update, context: ContextTypes.DEFAULT_TY
         traffic_str = f"<b>{rem_gb} گیگابایت</b> از {tot_gb} گیگابایت (مانده: {pct}%)"
 
     devices = user_record.get("devices", [])
-    max_dev = user_record.get("max_devices", 2)
-    dev_str = "نامحدود" if max_dev <= 0 else f"<b>{len(devices)} از {max_dev} دستگاه</b> (۲ گوشی همزمان)"
+    raw_max_dev = user_record.get("max_devices", 2)
+    max_dev = 2 if raw_max_dev is None else int(raw_max_dev)
+    if max_dev <= 0:
+        dev_str = f"نامحدود ({len(devices)} دستگاه ثبت‌شده)" if devices else "نامحدود"
+        lock_str = "بدون محدودیت تعداد دستگاه همزمان (نامحدود)"
+    else:
+        dev_str = f"<b>{len(devices)} از {max_dev} دستگاه</b> ({max_dev} گوشی همزمان)"
+        lock_str = f"قفل اختصاصی روی {max_dev} دستگاه همزمان"
+
+    tier_badge = _format_subscription_tier_badge(user_record.get("subscription_tier"), max_dev)
 
     active = user_record.get("active", True)
     status_emoji = "🟢 <b>فعال و پرسرعت</b>" if active else "🔴 <b>غیرفعال (منقضی)</b>"
@@ -3185,11 +3209,12 @@ async def show_user_status_flow(update: Update, context: ContextTypes.DEFAULT_TY
         "👆 <b>برای کپی کردن، کافیست یک‌بار روی کد بالا ضربه بزنید.</b>\n\n"
         f"🚀 <a href=\"https://asanvpn-worker.hi-deploy.workers.dev/open?pin={pin}\"><b>کلیک کنید تا اپلیکیشن آسان وی‌پی‌ان خودکار باز و فعال شود</b></a>\n\n"
         "✦ ━━━━━━━━━━━━━━━━━ ✦\n"
+        f"📦 <b>نوع اشتراک:</b> <b>{tier_badge}</b>\n"
         f"⚡ <b>وضعیت اتصال:</b> {status_emoji}\n"
         f"⏳ <b>اعتبار زمانی:</b> {exp_str}\n"
         f"📈 <b>حجم باقیمانده:</b> {traffic_str}\n"
         f"📱 <b>دستگاه‌های متصل:</b> {dev_str}\n"
-        "🔒 <b>امنیت سخت‌افزاری:</b> قفل اختصاصی روی ۲ دستگاه همزمان\n"
+        f"🔒 <b>امنیت سخت‌افزاری:</b> {lock_str}\n"
         "✦ ━━━━━━━━━━━━━━━━━ ✦\n"
         "💡 <i>کد اختصاصی بالا را کپی کرده و در کادر ورودی نرم‌افزار <b>آسان وی‌پی‌ان (AsanVPN)</b> وارد فرمایید.</i>"
     )
