@@ -79,7 +79,8 @@ def get_main_keyboard(user_id: int):
             KeyboardButton("🚀 شروع مجدد (منوی اصلی)", style="primary")
         ],
         [
-            KeyboardButton("🎁 دریافت اشتراک تست رایگان", style="danger")
+            KeyboardButton("🎁 دریافت اشتراک تست رایگان", style="danger"),
+            KeyboardButton("🎁 شارژ اشتراک دیگری", style="primary")
         ]
     ]
     if is_admin(user_id):
@@ -274,6 +275,9 @@ async def show_plans_menu(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     style="danger"
                 )
             ])
+    keyboard.append([
+        InlineKeyboardButton("🎁 شارژ / تمدید اشتراک دیگری (با کد پین)", callback_data="charge_other_flow", style="primary")
+    ])
     keyboard.append([InlineKeyboardButton("🔙 بازگشت به منوی اصلی", callback_data="back_to_home", style="primary")])
 
     reply_markup = InlineKeyboardMarkup(keyboard)
@@ -372,7 +376,8 @@ async def create_and_send_checkout_invoice(context: ContextTypes.DEFAULT_TYPE, q
 
     price_fa = f"{plan['price_toman']:,}"
     user = query.from_user
-    prefix = "RENEW" if order_type == "renew" else "BUY"
+    is_gift_order = (order_type == "gift_renew")
+    prefix = "GIFT" if is_gift_order else ("RENEW" if order_type == "renew" else "BUY")
 
     # Admin test purchase bypass: allows admin to test robot & worker provisioning without bank payment
     admin_bypass = await db.get_setting("admin_bypass_payment", "1")
@@ -418,9 +423,14 @@ async def create_and_send_checkout_invoice(context: ContextTypes.DEFAULT_TYPE, q
         parse_mode=ParseMode.HTML
     )
 
-    prefix = "RENEW" if order_type == "renew" else "BUY"
+    prefix = "GIFT" if is_gift_order else ("RENEW" if order_type == "renew" else "BUY")
     order_id = f"{prefix}_{user.id}_{int(time.time())}"
-    desc = f"تمدید اشتراک {target_pin} آسان وی‌پی‌ان ({plan['title']})" if order_type == "renew" else f"خرید {plan['title']} آسان وی‌پی‌ان"
+    if is_gift_order:
+        desc = f"شارژ هدیه اشتراک {target_pin} آسان وی‌پی‌ان ({plan['title']})"
+    elif order_type == "renew":
+        desc = f"تمدید اشتراک {target_pin} آسان وی‌پی‌ان ({plan['title']})"
+    else:
+        desc = f"خرید {plan['title']} آسان وی‌پی‌ان"
 
     invoice = await hooshpay.create_invoice(
         amount_toman=plan["price_toman"],
@@ -467,8 +477,15 @@ async def create_and_send_checkout_invoice(context: ContextTypes.DEFAULT_TYPE, q
         plan_tier = "normal"
         tier_label = "⚡ عادی (هوشمند آبشاری)"
         back_cb = "buy_tier:normal"
-    type_title = "تمدید و شارژ اشتراک" if order_type == "renew" else "خرید اشتراک جدید"
-    target_info = f"\n🔑 <b>کد اشتراک هدف:</b> <code>{target_pin}</code> (شارژ تجمعی)" if target_pin else ""
+    if is_gift_order:
+        type_title = "شارژ و تمدید اشتراک دیگری"
+        target_info = f"\n🎁 <b>کد اشتراک مقصد:</b> <code>{target_pin}</code> (شارژ تجمعی روی حساب دیگری)" if target_pin else ""
+    elif order_type == "renew":
+        type_title = "تمدید و شارژ اشتراک"
+        target_info = f"\n🔑 <b>کد اشتراک هدف:</b> <code>{target_pin}</code> (شارژ تجمعی)" if target_pin else ""
+    else:
+        type_title = "خرید اشتراک جدید"
+        target_info = ""
 
     msg_text = (
         f"🧾 <b>پیش‌فاکتور {type_title}</b>\n\n"
@@ -590,7 +607,7 @@ async def ask_renew_pin(update: Update, context: ContextTypes.DEFAULT_TYPE):
         keyboard = InlineKeyboardMarkup([
             [InlineKeyboardButton("🚀 اتصال و فعال‌سازی مستقیم در برنامه", url=f"https://asanvpn-worker.hi-deploy.workers.dev/open?pin={latest_pin}")],
             [InlineKeyboardButton(f"🟠 تمدید همین اشتراک ({latest_pin})", callback_data=f"renew_pin_direct:{latest_pin}")],
-            [InlineKeyboardButton("✏️ شارژ کد دستی دیگر", callback_data="renew_manual_input")],
+            [InlineKeyboardButton("🎁 شارژ اشتراک دیگری (با کد پین)", callback_data="charge_other_flow")],
             [InlineKeyboardButton("🔙 بازگشت به منوی اصلی", callback_data="back_to_home")]
         ])
         if update.message:
@@ -602,7 +619,7 @@ async def ask_renew_pin(update: Update, context: ContextTypes.DEFAULT_TYPE):
     USER_STATES[user_id] = "waiting_for_renew_pin"
     text = (
         "🔄 <b>تمدید اشتراک آسان وی‌پی‌ان:</b>\n\n"
-        "لطفاً <b>کد اختصاصی ۱۰ رقمی (یا ۸ رقمی)</b> اشتراک فعلی خود را ارسال فرمایید:"
+        "لطفاً <b>کد اختصاصی ۱۰ رقمی (یا ۸ رقمی)</b> اشتراک خود را (یا کد اشتراک کاربر دیگری که قصد شارژ آن را دارید) ارسال فرمایید:"
     )
     keyboard = InlineKeyboardMarkup([
         [InlineKeyboardButton("🔙 بازگشت به منوی اصلی", callback_data="back_to_home")]
@@ -612,6 +629,63 @@ async def ask_renew_pin(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif update.callback_query:
         await update.callback_query.edit_message_text(text, reply_markup=keyboard, parse_mode=ParseMode.HTML)
 
+def _mask_account_name(name: str) -> str:
+    """Mask an account name for privacy when another Telegram user recharges a PIN."""
+    clean = str(name or "").strip()
+    if not clean:
+        return "کاربر آسان وی‌پی‌ان"
+    if len(clean) <= 2:
+        return clean[0] + "*"
+    if len(clean) <= 4:
+        return clean[0] + ("*" * (len(clean) - 2)) + clean[-1]
+    return clean[:2] + "***" + clean[-2:]
+
+async def _resolve_pin_ownership(payer_telegram_id: int, pin: str, user_record: dict = None, force_gift: bool = False) -> tuple:
+    """
+    Returns (is_third_party_recharge: bool, owner_telegram_ids: list[int]).
+    - If force_gift is True, always treat as third-party gift recharge so the PIN is never linked to the payer.
+    - Otherwise, if the PIN has known owner(s) and payer is NOT one of them, treat as third-party gift recharge.
+    - If the PIN has no known owner(s) and force_gift is False, keep legacy self-renew behavior.
+    """
+    owner_ids = list(await db.get_linked_telegram_ids_by_pin(pin))
+    vps_tid_raw = str((user_record or {}).get("telegram_id") or "").strip()
+    if vps_tid_raw.isdigit():
+        vps_tid = int(vps_tid_raw)
+        if vps_tid > 0 and vps_tid not in owner_ids:
+            owner_ids.append(vps_tid)
+    other_owners = [oid for oid in owner_ids if oid != payer_telegram_id]
+    if force_gift:
+        return True, other_owners
+    if owner_ids and payer_telegram_id not in owner_ids:
+        return True, other_owners
+    return False, other_owners
+
+async def ask_charge_other_pin(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Entry point allowing any Telegram user to buy/recharge a subscription for another user's PIN."""
+    user = update.effective_user
+    user_id = user.id
+    USER_STATES[user_id] = "waiting_for_gift_pin"
+    text = (
+        "🎁 <b>شارژ و تمدید اشتراک برای کاربر دیگر:</b>\n"
+        "✦ ━━━━━━━━━━━━━━━━━ ✦\n\n"
+        "شما می‌توانید با وارد کردن <b>کد اشتراک ۱۰ رقمی (یا ۸ رقمی)</b> هر کاربر دیگر، اکانت او را به صورت <b>تجمعی</b> (بدون سوختن حجم و روزهای باقی‌مانده) شارژ یا تمدید کنید.\n\n"
+        "🔒 <i>این کد به حساب تلگرام شما متصل نمی‌شود و پس از پرداخت، نتیجه به صورت خودکار به مالک اشتراک نیز اطلاع داده می‌شود.</i>\n\n"
+        "👇 لطفاً هم‌اکنون <b>کد ۱۰ رقمی (یا ۸ رقمی)</b> اشتراک مقصد را ارسال فرمایید:"
+    )
+    keyboard = InlineKeyboardMarkup([
+        [InlineKeyboardButton("🛒 خرید اشتراک جدید (صدور کد مستقل)", callback_data="buy_new_plan")],
+        [InlineKeyboardButton("🔙 بازگشت به منوی اصلی", callback_data="back_to_home")]
+    ])
+    if update.message:
+        await update.message.reply_text(text, reply_markup=keyboard, parse_mode=ParseMode.HTML)
+    elif update.callback_query:
+        await update.callback_query.edit_message_text(text, reply_markup=keyboard, parse_mode=ParseMode.HTML)
+
+async def charge_other_flow_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    await ask_charge_other_pin(update, context)
+
 async def renew_manual_input_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
@@ -619,14 +693,14 @@ async def renew_manual_input_callback(update: Update, context: ContextTypes.DEFA
     USER_STATES[user_id] = "waiting_for_renew_pin"
     text = (
         "🔄 <b>تمدید اشتراک با کد دستی:</b>\n\n"
-        "لطفاً <b>کد اختصاصی ۱۰ رقمی (یا ۸ رقمی)</b> اشتراک فعلی خود را ارسال فرمایید:"
+        "لطفاً <b>کد اختصاصی ۱۰ رقمی (یا ۸ رقمی)</b> اشتراک خود یا کاربر دیگر را ارسال فرمایید:"
     )
     keyboard = InlineKeyboardMarkup([
         [InlineKeyboardButton("🔙 بازگشت به منوی اصلی", callback_data="back_to_home")]
     ])
     await query.edit_message_text(text, reply_markup=keyboard, parse_mode=ParseMode.HTML)
 
-async def handle_renew_pin_input(update_or_query, context: ContextTypes.DEFAULT_TYPE, pin: str):
+async def handle_renew_pin_input(update_or_query, context: ContextTypes.DEFAULT_TYPE, pin: str, is_gift_flow: bool = False):
     is_query = hasattr(update_or_query, "message") and hasattr(update_or_query, "data")
     user = update_or_query.from_user if is_query else update_or_query.effective_user
     USER_STATES.pop(user.id, None)
@@ -669,32 +743,64 @@ async def handle_renew_pin_input(update_or_query, context: ContextTypes.DEFAULT_
         pin_tier = "normal"
         tier_badge = "⚡ عادی"
 
-    text = (
-        "👤 <b>اطلاعات اشتراک شما جهت تمدید:</b>\n"
-        "✦ ━━━━━━━━━━━━━━━━━ ✦\n\n"
-        "🔑 <b>کد اشتراک:</b>\n\n"
-        f"👉  <code>{pin}</code>  👈\n\n"
-        "👆 <b>(کافیست یک‌بار روی کد بالا ضربه بزنید تا کپی شود)</b>\n\n"
-        f"🚀 <a href=\"https://asanvpn-worker.hi-deploy.workers.dev/open?pin={pin}\"><b>کلیک کنید تا برنامه آسان وی‌پی‌ان خودکار باز و فعال شود</b></a>\n\n"
-        f"🏷️ <b>نام اکانت:</b> {user_record.get('name', 'کاربر آسان وی‌پی‌ان')}\n"
-        f"💎 <b>نوع اشتراک:</b> {tier_badge}\n"
-        f"⏱️ <b>وضعیت کنونی:</b> {status_str}\n"
-        "✦ ━━━━━━━━━━━━━━━━━ ✦\n\n"
-        "بسته تمدید مورد نظر خود را انتخاب فرمایید:"
-    )
+    is_gift, _other_owners = await _resolve_pin_ownership(user.id, pin, user_record, force_gift=is_gift_flow)
+    raw_name = str(user_record.get("name") or "کاربر آسان وی‌پی‌ان")
+    display_name = html.escape(_mask_account_name(raw_name) if is_gift else raw_name)
+
+    tot_bytes = int(user_record.get("traffic_total_bytes") or 0)
+    rem_bytes = user_record.get("traffic_remaining_bytes")
+    if tot_bytes <= 0 and (rem_bytes is None or int(rem_bytes) < 0):
+        traffic_status_str = "نامحدود"
+    elif rem_bytes is not None and int(rem_bytes) <= 0 and tot_bytes > 0:
+        traffic_status_str = "اتمام حجم"
+    elif rem_bytes is not None:
+        traffic_status_str = f"{round(max(0, int(rem_bytes)) / (1024**3), 1)} گیگابایت باقی‌مانده"
+    else:
+        traffic_status_str = f"{round(tot_bytes / (1024**3), 1)} گیگابایت"
+
+    if is_gift:
+        text = (
+            "🎁 <b>اطلاعات اشتراک مقصد جهت شارژ:</b>\n"
+            "✦ ━━━━━━━━━━━━━━━━━ ✦\n\n"
+            f"🔑 <b>کد اشتراک مقصد:</b> <code>{pin}</code>\n"
+            f"🏷️ <b>نام اکانت (محافظت‌شده):</b> {display_name}\n"
+            f"💎 <b>نوع اشتراک:</b> {tier_badge}\n"
+            f"⏱️ <b>وضعیت کنونی:</b> {status_str}\n"
+            f"📊 <b>حجم فعلی:</b> {traffic_status_str}\n"
+            "✦ ━━━━━━━━━━━━━━━━━ ✦\n\n"
+            "🔒 <i>این کد به حساب تلگرام شما اضافه نمی‌شود؛ حجم و روزهای انتخابی مستقیماً به همین کد افزوده می‌شود.</i>\n\n"
+            "بسته شارژ مورد نظر خود را انتخاب فرمایید:"
+        )
+    else:
+        text = (
+            "👤 <b>اطلاعات اشتراک شما جهت تمدید:</b>\n"
+            "✦ ━━━━━━━━━━━━━━━━━ ✦\n\n"
+            "🔑 <b>کد اشتراک:</b>\n\n"
+            f"👉  <code>{pin}</code>  👈\n\n"
+            "👆 <b>(کافیست یک‌بار روی کد بالا ضربه بزنید تا کپی شود)</b>\n\n"
+            f"🚀 <a href=\"https://asanvpn-worker.hi-deploy.workers.dev/open?pin={pin}\"><b>کلیک کنید تا برنامه آسان وی‌پی‌ان خودکار باز و فعال شود</b></a>\n\n"
+            f"🏷️ <b>نام اکانت:</b> {display_name}\n"
+            f"💎 <b>نوع اشتراک:</b> {tier_badge}\n"
+            f"⏱️ <b>وضعیت کنونی:</b> {status_str}\n"
+            f"📊 <b>حجم فعلی:</b> {traffic_status_str}\n"
+            "✦ ━━━━━━━━━━━━━━━━━ ✦\n\n"
+            "بسته تمدید مورد نظر خود را انتخاب فرمایید:"
+        )
 
     plans = await db.get_plans(active_only=True, tier=pin_tier)
     if not plans:
         plans = await db.get_plans(active_only=True)
-    keyboard = [
-        [InlineKeyboardButton("🚀 اتصال و فعال‌سازی مستقیم در برنامه", url=f"https://asanvpn-worker.hi-deploy.workers.dev/open?pin={pin}")]
-    ]
+    keyboard = []
+    if not is_gift:
+        keyboard.append([InlineKeyboardButton("🚀 اتصال و فعال‌سازی مستقیم در برنامه", url=f"https://asanvpn-worker.hi-deploy.workers.dev/open?pin={pin}")])
     palette_dots = ["🟡", "🟠", "🔵", "🟣"]
+    cb_prefix = "gift_opt" if is_gift else "renew_opt"
+    action_label = "شارژ" if is_gift else "تمدید"
     for idx, p in enumerate(plans):
         dot = palette_dots[idx % len(palette_dots)]
         price_fa = f"{p['price_toman']:,}"
-        btn_text = f"{dot} تمدید {p['title']} — {price_fa} تومان"
-        keyboard.append([InlineKeyboardButton(btn_text, callback_data=f"renew_opt:{pin}:{p['id']}")])
+        btn_text = f"{dot} {action_label} {p['title']} — {price_fa} تومان"
+        keyboard.append([InlineKeyboardButton(btn_text, callback_data=f"{cb_prefix}:{pin}:{p['id']}")])
 
     keyboard.append([InlineKeyboardButton("🔙 بازگشت به منوی اصلی", callback_data="back_to_home")])
 
@@ -708,6 +814,15 @@ async def renew_option_callback(update: Update, context: ContextTypes.DEFAULT_TY
     pin = parts[1]
     plan_id = parts[2]
     await create_and_send_checkout_invoice(context, query, plan_id, order_type="renew", target_pin=pin)
+
+async def gift_option_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+
+    parts = query.data.split(":")
+    pin = parts[1]
+    plan_id = parts[2]
+    await create_and_send_checkout_invoice(context, query, plan_id, order_type="gift_renew", target_pin=pin)
 
 # ----------------- PAYMENT FULFILLMENT & NOTIFICATIONS -----------------
 
@@ -749,11 +864,21 @@ async def fulfill_paid_order(context: ContextTypes.DEFAULT_TYPE, order: dict, tr
     is_cumulative = False
     is_unexpired_upgrade = False
 
-    if (order_type == "renew" or target_pin) and target_pin:
-        is_cumulative = True
-        is_unexpired_upgrade = True
+    if order_type in ("renew", "gift_renew") or target_pin:
+        if target_pin:
+            is_cumulative = True
+            is_unexpired_upgrade = True
 
     if is_cumulative and target_pin:
+        # Determine whether this recharge targets another user's PIN (never attach it to payer's account)
+        is_gift_order = (order_type == "gift_renew")
+        if not is_gift_order:
+            target_rec = await worker.get_user_by_pin(target_pin)
+            is_gift_order, other_owners = await _resolve_pin_ownership(telegram_id, target_pin, target_rec, force_gift=False)
+        else:
+            target_rec = await worker.get_user_by_pin(target_pin)
+            _, other_owners = await _resolve_pin_ownership(telegram_id, target_pin, target_rec, force_gift=True)
+
         # Extend existing active PIN cumulatively on Worker and remote panels
         res = await worker.extend_user(pin=target_pin, days=days, traffic_gb=traffic_gb)
         if not res or res.get("status") != "success":
@@ -762,14 +887,31 @@ async def fulfill_paid_order(context: ContextTypes.DEFAULT_TYPE, order: dict, tr
             return False
 
         await db.mark_order_paid(uid, tracking_code, assigned_pin=target_pin)
-        await db.link_pin_to_user(telegram_id, target_pin)
+        if not is_gift_order:
+            await db.link_pin_to_user(telegram_id, target_pin)
 
         new_exp = res.get("new_expires_at")
         exp_str = time.strftime('%Y-%m-%d %H:%M', time.localtime(new_exp)) if new_exp else f"{days} روز اضافه شد"
         total_traffic_bytes = res.get("traffic_total_bytes", 0)
         total_traffic_gb = "نامحدود" if (traffic_gb == 0 and (total_traffic_bytes or 0) == 0) else (round(total_traffic_bytes / (1024**3), 1) if total_traffic_bytes else traffic_gb)
+        added_traffic_disp = "نامحدود" if traffic_gb == 0 else f"{traffic_gb} گیگابایت"
+        total_traffic_disp = "نامحدود" if total_traffic_gb == "نامحدود" else f"{total_traffic_gb} گیگابایت"
 
-        if is_admin_test:
+        if is_gift_order:
+            test_tag = "[تست مدیر] " if is_admin_test else ""
+            success_text = (
+                f"🎁 <b>{test_tag}شارژ اشتراک مقصد با موفقیت انجام شد!</b>\n\n"
+                f"اشتراک با کد <code>{target_pin}</code> به صورت <b>تجمعی</b> شارژ و تمدید گردید:\n\n"
+                f"🔑 <b>کد اشتراک شارژ شده:</b> <code>{target_pin}</code>\n"
+                f"➕ <b>حجم اضافه شده:</b> {added_traffic_disp}\n"
+                f"➕ <b>اعتبار زمانی اضافه شده:</b> {days} روز\n"
+                f"📊 <b>مجموع کل حجم اشتراک:</b> {total_traffic_disp}\n"
+                f"⏳ <b>تاریخ انقضای جدید:</b> {exp_str}\n\n"
+                "🔒 <i>این کد به حساب تلگرام شما متصل نشد و تغییرات بلافاصله برای مالک اشتراک فعال است.</i>\n\n"
+                f"🧾 <b>کد رهگیری:</b> <code>{tracking_code}</code>\n"
+                "🙏 از همراهی و اعتماد شما سپاسگزاریم."
+            )
+        elif is_admin_test:
             success_text = (
                 "👑 <b>[تست مدیر] شارژ و ارتقای تجمعی اشتراک شما!</b>\n\n"
                 f"اشتراک فعال شما با کد <code>{target_pin}</code> به صورت آزمایشی (بدون نیاز به پرداخت درگاه) شارژ و تمدید گردید:\n\n"
@@ -777,9 +919,9 @@ async def fulfill_paid_order(context: ContextTypes.DEFAULT_TYPE, order: dict, tr
                 f"👉  <code>{target_pin}</code>  👈\n"
                 "<i>(برای کپی، کافیست روی کد بالا ضربه بزنید)</i>\n\n"
                 f"🚀 <a href=\"https://asanvpn-worker.hi-deploy.workers.dev/open?pin={target_pin}\"><b>کلیک کنید تا برنامه آسان وی‌پی‌ان خودکار باز و فعال شود</b></a>\n\n"
-                f"➕ <b>حجم اضافه شده:</b> {traffic_gb} گیگابایت\n"
+                f"➕ <b>حجم اضافه شده:</b> {added_traffic_disp}\n"
                 f"➕ <b>اعتبار زمانی اضافه شده:</b> {days} روز\n"
-                f"📊 <b>مجموع کل حجم اشتراک:</b> {total_traffic_gb} گیگابایت\n"
+                f"📊 <b>مجموع کل حجم اشتراک:</b> {total_traffic_disp}\n"
                 f"⏳ <b>تاریخ انقضای جدید:</b> {exp_str}\n\n"
                 "📱 <b>راهنمای اتصال:</b>\n"
                 "حجم و زمان تستی بلافاصله در سیستم ثبت شد و در برنامه بدون نیاز به تغییر کد فعال است!\n\n"
@@ -792,9 +934,9 @@ async def fulfill_paid_order(context: ContextTypes.DEFAULT_TYPE, order: dict, tr
                 f"🔑 <b>کد اشتراک شما:</b>\n"
                 f"👉 <code>{target_pin}</code> 👈\n"
                 "<i>(برای کپی، کافیست روی کد بالا ضربه بزنید)</i>\n\n"
-                f"➕ <b>حجم اضافه شده:</b> {traffic_gb} گیگابایت\n"
+                f"➕ <b>حجم اضافه شده:</b> {added_traffic_disp}\n"
                 f"➕ <b>اعتبار زمانی اضافه شده:</b> {days} روز\n"
-                f"📊 <b>مجموع کل حجم اشتراک:</b> {total_traffic_gb} گیگابایت\n"
+                f"📊 <b>مجموع کل حجم اشتراک:</b> {total_traffic_disp}\n"
                 f"⏳ <b>تاریخ انقضای جدید:</b> {exp_str}\n\n"
                 "📱 <b>راهنمای اتصال:</b>\n"
                 "نیازی به تغییر هیچ کدی در نرم‌افزار آسان وی‌پی‌ان نیست؛ حجم و زمان جدید بلافاصله اعمال گردید و می‌توانید به اتصال خود ادامه دهید!\n\n"
@@ -805,9 +947,9 @@ async def fulfill_paid_order(context: ContextTypes.DEFAULT_TYPE, order: dict, tr
             success_text = (
                 "🎉 <b>اشتراک شما با موفقیت تمدید شد!</b>\n\n"
                 f"🔑 <b>کد اشتراک:</b> <code>{target_pin}</code>\n"
-                f"➕ <b>حجم اضافه شده:</b> {traffic_gb} گیگابایت\n"
+                f"➕ <b>حجم اضافه شده:</b> {added_traffic_disp}\n"
                 f"⏳ <b>اعتبار زمانی اضافه شده:</b> {days} روز\n"
-                f"📊 <b>مجموع کل حجم:</b> {total_traffic_gb} گیگابایت\n"
+                f"📊 <b>مجموع کل حجم:</b> {total_traffic_disp}\n"
                 f"⏳ <b>تاریخ انقضای جدید:</b> {exp_str}\n\n"
                 f"🧾 <b>کد رهگیری هوش‌پی:</b> <code>{tracking_code}</code>\n\n"
                 "🚀 بدون نیاز به تغییر در اپلیکیشن، اتصال شما هم‌اکنون با حداکثر سرعت فعال است."
@@ -832,15 +974,37 @@ async def fulfill_paid_order(context: ContextTypes.DEFAULT_TYPE, order: dict, tr
         except Exception as e:
             logger.error(f"Failed to send success msg to {telegram_id}: {e}")
 
+        # Notify original owner(s) when someone else recharges their PIN (without leaking payer identity)
+        if is_gift_order and other_owners:
+            owner_notice = (
+                "🎁 <b>مژده! اشتراک شما توسط کاربر دیگری شارژ شد!</b>\n\n"
+                f"🔑 <b>کد اشتراک:</b> <code>{target_pin}</code>\n"
+                f"➕ <b>حجم اضافه شده:</b> {added_traffic_disp}\n"
+                f"➕ <b>اعتبار زمانی اضافه شده:</b> {days} روز\n"
+                f"📊 <b>مجموع کل حجم:</b> {total_traffic_disp}\n"
+                f"⏳ <b>تاریخ انقضای جدید:</b> {exp_str}\n\n"
+                "🚀 نیازی به تغییر هیچ کدی در برنامه نیست؛ حجم و زمان جدید هم‌اکنون فعال است."
+            )
+            for oid in other_owners:
+                try:
+                    await context.bot.send_message(chat_id=oid, text=owner_notice, parse_mode=ParseMode.HTML)
+                except Exception as oe:
+                    logger.warning(f"Failed to notify owner {oid} for gift recharge of {target_pin}: {oe}")
+
         # Notify Admin (ONLY for ordinary customer purchases, NEVER for admin's own purchase or admin test)
         if not is_admin_test and not db.is_admin(telegram_id):
+            tag = "#شارژ_هدیه_اشتراک" if is_gift_order else "#تمدید_تجمعی_اشتراک"
+            owners_line = (
+                f"\n🎯 <b>مالک(ان) اشتراک:</b> {', '.join(f'<code>{oid}</code>' for oid in other_owners)}"
+                if (is_gift_order and other_owners) else ""
+            )
             admin_alert = (
-                "🔔 <b>#تمدید_تجمعی_اشتراک</b>\n\n"
-                f"👤 <b>کاربر:</b> <code>{telegram_id}</code>\n"
-                f"📦 <b>پلن:</b> {plan_title} ({traffic_gb}GB, {days} روز)\n"
+                f"🔔 <b>{tag}</b>\n\n"
+                f"👤 <b>پرداخت‌کننده:</b> <code>{telegram_id}</code>{owners_line}\n"
+                f"📦 <b>پلن:</b> {plan_title} ({added_traffic_disp}, {days} روز)\n"
                 f"💰 <b>مبلغ:</b> {order['amount_toman']:,} تومان\n"
                 f"🔑 <b>کد اشتراک شارژ شده:</b> <code>{target_pin}</code>\n"
-                f"📊 <b>مجموع حجم جدید:</b> {total_traffic_gb} گیگابایت\n"
+                f"📊 <b>مجموع حجم جدید:</b> {total_traffic_disp}\n"
                 f"🧾 <b>شناسه پیگیری:</b> <code>{tracking_code}</code>"
             )
             await notify_admins(context, admin_alert, exclude_id=telegram_id)
@@ -2649,6 +2813,7 @@ async def handle_admin_text_inputs(update: Update, context: ContextTypes.DEFAULT
             BotCommand("plans", "🛒 خرید اشتراک جدید"),
             BotCommand("test", "🎁 دریافت اشتراک تست رایگان (۱ روزه)"),
             BotCommand("renew", "🔄 تمدید و شارژ اشتراک"),
+        BotCommand("charge", "🎁 شارژ اشتراک دیگری"),
             BotCommand("status", "📊 استعلام وضعیت اشتراک من"),
             BotCommand("download", "📥 دانلود نرم‌افزار اندروید"),
             BotCommand("support", "💬 پشتیبانی ۲۴ ساعته")
@@ -3401,6 +3566,12 @@ async def text_message_router(update: Update, context: ContextTypes.DEFAULT_TYPE
         await show_plans_menu(update, context)
         return
 
+    # 4.5 Charge / recharge another user's PIN (must come before generic "تمدید"/"شارژ" check)
+    if "دیگری" in clean or "هدیه" in clean or raw_text.startswith("/charge") or raw_text.startswith("/gift"):
+        USER_STATES.pop(user_id, None)
+        await ask_charge_other_pin(update, context)
+        return
+
     # 5. Renew / Extend
     if "تمدید" in clean or "شارژ" in clean or raw_text.startswith("/renew"):
         USER_STATES.pop(user_id, None)
@@ -3439,14 +3610,14 @@ async def text_message_router(update: Update, context: ContextTypes.DEFAULT_TYPE
     norm_raw = raw_text.translate(persian_trans)
     digits_only = re.sub(r'[^0-9]', '', norm_raw)
     if len(digits_only) in (8, 10) and re.fullmatch(r'[\s\-\u200c0-9]+', norm_raw.strip()):
-        if state == "waiting_for_renew_pin":
-            await handle_renew_pin_input(update, context, digits_only)
+        if state in ("waiting_for_renew_pin", "waiting_for_gift_pin"):
+            await handle_renew_pin_input(update, context, digits_only, is_gift_flow=(state == "waiting_for_gift_pin"))
             return
         else:
             await handle_status_pin_input(update, context, digits_only)
             return
 
-    if state == "waiting_for_renew_pin":
+    if state in ("waiting_for_renew_pin", "waiting_for_gift_pin"):
         await update.message.reply_text("⚠️ لطفاً یک کد ۱۰ رقمی (یا ۸ رقمی) معتبر ارسال نمایید.")
         return
 
@@ -3516,6 +3687,7 @@ async def setup_bot_commands(application: Application):
         BotCommand("plans", "🛒 خرید اشتراک جدید"),
         BotCommand("test", "🎁 دریافت اشتراک تست رایگان (۱ روزه)"),
         BotCommand("renew", "🔄 تمدید و شارژ اشتراک"),
+        BotCommand("charge", "🎁 شارژ اشتراک دیگری"),
         BotCommand("status", "📊 استعلام وضعیت اشتراک من"),
         BotCommand("download", "📥 دانلود نرم‌افزار اندروید"),
         BotCommand("support", "💬 پشتیبانی ۲۴ ساعته")
@@ -3533,6 +3705,7 @@ async def setup_bot_commands(application: Application):
         BotCommand("plans", "🛒 خرید اشتراک جدید"),
         BotCommand("test", "🎁 دریافت اشتراک تست رایگان (۱ روزه)"),
         BotCommand("renew", "🔄 تمدید و شارژ اشتراک"),
+        BotCommand("charge", "🎁 شارژ اشتراک دیگری"),
         BotCommand("status", "📊 استعلام وضعیت اشتراک من"),
         BotCommand("download", "📥 دانلود نرم‌افزار اندروید"),
         BotCommand("support", "💬 پشتیبانی ۲۴ ساعته")
@@ -3575,6 +3748,7 @@ def build_app() -> Application:
     app.add_handler(CommandHandler("plans", show_plans_menu))
     app.add_handler(CommandHandler("test", claim_free_test_plan))
     app.add_handler(CommandHandler("renew", ask_renew_pin))
+    app.add_handler(CommandHandler(["charge", "gift"], ask_charge_other_pin))
     app.add_handler(CommandHandler("status", show_user_status_flow))
     app.add_handler(CommandHandler("support", send_support_info))
     app.add_handler(CommandHandler("download", send_download_info))
@@ -3591,10 +3765,12 @@ def build_app() -> Application:
     app.add_handler(CallbackQueryHandler(status_manual_input_callback, pattern=r"^status_manual_input$"))
     app.add_handler(CallbackQueryHandler(status_view_pin_callback, pattern=r"^status_view_pin:"))
     app.add_handler(CallbackQueryHandler(renew_manual_input_callback, pattern=r"^renew_manual_input$"))
+    app.add_handler(CallbackQueryHandler(charge_other_flow_callback, pattern=r"^charge_other_flow$"))
     app.add_handler(CallbackQueryHandler(choose_plan_action_callback, pattern=r"^choose_plan_action:"))
     app.add_handler(CallbackQueryHandler(plan_selected_callback, pattern=r"^buy_plan:"))
     app.add_handler(CallbackQueryHandler(show_plans_menu, pattern=r"^back_to_plans$"))
     app.add_handler(CallbackQueryHandler(renew_option_callback, pattern=r"^renew_opt:"))
+    app.add_handler(CallbackQueryHandler(gift_option_callback, pattern=r"^gift_opt:"))
     app.add_handler(CallbackQueryHandler(verify_order_callback, pattern=r"^verify_order:"))
     app.add_handler(CallbackQueryHandler(back_to_home_callback, pattern=r"^back_to_home$"))
     app.add_handler(CallbackQueryHandler(lambda u, c: u.callback_query.message.delete(), pattern=r"^cancel_order$"))

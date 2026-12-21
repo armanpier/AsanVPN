@@ -548,9 +548,9 @@ class BotDatabase:
         """Get the latest paid PIN, pinned PIN, or test PIN assigned to this telegram user"""
         async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
             db.row_factory = aiosqlite.Row
-            # Check paid orders first (ignoring known non-existent PINs)
+            # Check paid orders first (ignoring known non-existent PINs and third-party gift recharges)
             async with db.execute(
-                "SELECT assigned_pin FROM orders WHERE telegram_id = ? AND status = 'paid' AND assigned_pin IS NOT NULL AND assigned_pin != '' AND assigned_pin != '26508350' ORDER BY paid_at DESC, id DESC LIMIT 1",
+                "SELECT assigned_pin FROM orders WHERE telegram_id = ? AND status = 'paid' AND COALESCE(order_type, 'new') != 'gift_renew' AND assigned_pin IS NOT NULL AND assigned_pin != '' AND assigned_pin != '26508350' ORDER BY paid_at DESC, id DESC LIMIT 1",
                 (telegram_id,)
             ) as cursor:
                 row = await cursor.fetchone()
@@ -596,9 +596,9 @@ class BotDatabase:
         """Get all distinct valid PINs assigned to this telegram user"""
         pins = []
         async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
-            # Paid orders
+            # Paid orders (exclude third-party gift recharges so another user's PIN never appears as own account)
             async with db.execute(
-                "SELECT DISTINCT assigned_pin FROM orders WHERE telegram_id = ? AND status = 'paid' AND assigned_pin IS NOT NULL AND assigned_pin != '' AND assigned_pin != '26508350' ORDER BY id DESC",
+                "SELECT DISTINCT assigned_pin FROM orders WHERE telegram_id = ? AND status = 'paid' AND COALESCE(order_type, 'new') != 'gift_renew' AND assigned_pin IS NOT NULL AND assigned_pin != '' AND assigned_pin != '26508350' ORDER BY id DESC",
                 (telegram_id,)
             ) as cursor:
                 rows = await cursor.fetchall()
@@ -642,11 +642,11 @@ class BotDatabase:
                 VALUES (?, ?, ?)
                 ON CONFLICT(telegram_id, pin) DO NOTHING
             """, (telegram_id, clean_pin, int(time.time())))
-            # Also update paid order if it had an invalid or empty assigned_pin
+            # Also update paid order if it had an invalid or empty assigned_pin (excluding gift_renew orders)
             await db.execute("""
                 UPDATE orders
                 SET assigned_pin = ?
-                WHERE telegram_id = ? AND status = 'paid' AND (assigned_pin IS NULL OR assigned_pin = '' OR assigned_pin = '26508350')
+                WHERE telegram_id = ? AND status = 'paid' AND COALESCE(order_type, 'new') != 'gift_renew' AND (assigned_pin IS NULL OR assigned_pin = '' OR assigned_pin = '26508350')
             """, (clean_pin, telegram_id))
             await db.commit()
 
@@ -671,7 +671,10 @@ class BotDatabase:
                     if r["telegram_id"] not in linked_users:
                         linked_users.append(r["telegram_id"])
 
-            async with db.execute("SELECT DISTINCT telegram_id FROM orders WHERE assigned_pin = ?", (clean_pin,)) as cur:
+            async with db.execute(
+                "SELECT DISTINCT telegram_id FROM orders WHERE assigned_pin = ? AND COALESCE(order_type, 'new') != 'gift_renew'",
+                (clean_pin,)
+            ) as cur:
                 rows = await cur.fetchall()
                 for r in rows:
                     if r["telegram_id"] not in linked_users:
@@ -692,7 +695,10 @@ class BotDatabase:
                     if r["telegram_id"] not in linked_users:
                         linked_users.append(r["telegram_id"])
 
-            async with db.execute("SELECT DISTINCT telegram_id FROM orders WHERE assigned_pin = ?", (clean_pin,)) as cur:
+            async with db.execute(
+                "SELECT DISTINCT telegram_id FROM orders WHERE assigned_pin = ? AND COALESCE(order_type, 'new') != 'gift_renew'",
+                (clean_pin,)
+            ) as cur:
                 rows = await cur.fetchall()
                 for r in rows:
                     if r["telegram_id"] not in linked_users:
