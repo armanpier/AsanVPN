@@ -1218,7 +1218,11 @@
 
         // Render remaining traffic
         let trafficHtml = '';
-        if (u.traffic_remaining_bytes === -1 || (u.traffic_total_bytes === 0 && u.traffic_remaining_bytes !== undefined)) {
+        const isTierUnlimitedRow = u.subscription_tier === 'unlimited';
+        const isZeroUnlimited = u.traffic_remaining_bytes === -1 || (u.traffic_total_bytes === 0 && u.traffic_remaining_bytes !== undefined);
+        if (isZeroUnlimited && isTierUnlimitedRow) {
+          trafficHtml = '<span title="حجم نامحدود (صفر در پنل‌ها)" class="inline-flex items-center gap-1 text-xs font-mono text-purple-300 bg-purple-500/15 border border-purple-500/35 px-2.5 py-1 rounded-full font-bold"><i class="fa-solid fa-infinity text-[10px]"></i> unlim</span>';
+        } else if (isZeroUnlimited) {
           trafficHtml = '<span class="inline-flex items-center gap-1 text-xs text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2.5 py-1 rounded-full font-bold"><i class="fa-solid fa-infinity text-[10px]"></i> نامحدود</span>';
         } else if (typeof u.traffic_remaining_bytes === 'number' && u.traffic_remaining_bytes <= 0 && u.traffic_total_bytes > 0) {
           trafficHtml = '<span class="text-xs font-bold text-rose-400 bg-rose-500/10 border border-rose-500/30 px-2.5 py-1 rounded-full inline-flex items-center gap-1"><i class="fa-solid fa-triangle-exclamation text-[10px]"></i> اتمام حجم</span>';
@@ -1431,6 +1435,15 @@
 
     function onEditTierChange() {
       resetEditPanelsToTierDefault();
+      const tierEl = document.getElementById('edit-sub-tier');
+      const trafficInput = document.getElementById('edit-user-traffic');
+      const trafficBadge = document.getElementById('edit-traffic-status-badge');
+      if (tierEl && tierEl.value === 'unlimited') {
+        if (trafficInput) trafficInput.value = '0';
+        if (trafficBadge) trafficBadge.innerText = 'unlim (حجم در پنل‌ها صفر می‌شود)';
+      } else if (trafficBadge && trafficBadge.innerText.includes('unlim')) {
+        trafficBadge.innerText = '';
+      }
     }
 
     function populateEditModalFields(user) {
@@ -1479,7 +1492,11 @@
         }
       }
       if (editTrafficBadge) {
-        if (user.traffic_remaining_bytes === -1 || (user.traffic_total_bytes === 0 && user.traffic_remaining_bytes !== undefined)) {
+        const isUnlimTier = (user.subscription_tier || '').toLowerCase() === 'unlimited';
+        const isUnlimTraffic = user.traffic_remaining_bytes === -1 || (user.traffic_total_bytes === 0 && user.traffic_remaining_bytes !== undefined);
+        if (isUnlimTier && isUnlimTraffic) {
+          editTrafficBadge.innerText = 'unlim (نامحدود)';
+        } else if (isUnlimTraffic) {
           editTrafficBadge.innerText = 'ترافیک نامحدود';
         } else if (typeof user.traffic_remaining_bytes === 'number' && user.traffic_remaining_bytes >= 0) {
           const rem = (user.traffic_remaining_bytes / (1024 * 1024 * 1024)).toFixed(1);
@@ -1531,7 +1548,9 @@
       const days = document.getElementById('edit-user-days').value.trim();
       const active = document.getElementById('edit-active-status').value === 'true';
       const maxDevices = parseInt(document.getElementById('edit-max-devices').value, 10);
-      const trafficGb = parseFloat(document.getElementById('edit-user-traffic').value);
+      const trafficGb = subscription_tier === 'unlimited'
+        ? 0
+        : parseFloat(document.getElementById('edit-user-traffic').value);
       const customPanelOverride = document.getElementById('edit-custom-panel-override')?.value !== 'false';
 
       const panelCheckboxes = document.querySelectorAll('#edit-user-panels-container input[type="checkbox"]:checked');

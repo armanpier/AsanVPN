@@ -1262,7 +1262,13 @@ def sync_3xui_sqlite(user_data, allow_create: bool = False, force_disable: bool 
                     target_expiry = 0
 
                 rem_override = user_data.get("traffic_remaining_bytes")
-                if total_bytes > 0 and rem_override is not None and int(rem_override) >= 0:
+                is_explicit_unlimited = (
+                    str(user_data.get("subscription_tier") or "").strip().lower() == "unlimited"
+                    or (total_bytes <= 0 and rem_override is not None and int(rem_override) < 0)
+                )
+                if is_explicit_unlimited:
+                    target_total = 0
+                elif total_bytes > 0 and rem_override is not None and int(rem_override) >= 0:
                     target_total = pqs.compute_panel_target_limit(used_bytes, int(rem_override), is_unlimited=False)
                 elif total_bytes > 0:
                     target_total = total_bytes
@@ -1274,13 +1280,15 @@ def sync_3xui_sqlite(user_data, allow_create: bool = False, force_disable: bool 
                     target_total = 0
 
                 eff_active = is_active
-                if total_bytes > 0 and rem_override is not None and int(rem_override) == 0:
+                if not is_explicit_unlimited and total_bytes > 0 and rem_override is not None and int(rem_override) == 0:
                     eff_active = 0
                 elif target_total > 0 and used_bytes >= target_total:
                     eff_active = 0
                     target_total = max(target_total, used_bytes, pqs.MIN_DISABLED_FINITE_LIMIT_BYTES)
 
-                if existing_c_en is not None and int(existing_c_en) != int(eff_active):
+                if (existing_c_en is not None and int(existing_c_en) != int(eff_active)) or (
+                    int(existing_c_tot or 0) != int(target_total)
+                ) or (int(existing_t_tot or 0) != int(target_total)):
                     structural_changed = True
 
                 try:
@@ -4994,7 +5002,14 @@ class RequestHandler(BaseHTTPRequestHandler):
                     user_record["expires_at"] = now + (30 * 86400)
 
                 traffic_gb_val = body.get("traffic_gb")
-                if traffic_gb_val is not None and str(traffic_gb_val).strip() != "":
+                if user_record.get("subscription_tier") == "unlimited":
+                    # Any subscription in 'unlimited' tier always uses zero/unlimited quota on panels
+                    user_record["traffic_total_bytes"] = 0
+                    user_record["traffic_remaining_bytes"] = -1
+                    if body.get("active") is not False:
+                        user_record["active"] = True
+                    user_record["panel_usage_snapshots"] = {}
+                elif traffic_gb_val is not None and str(traffic_gb_val).strip() != "":
                     try:
                         t_gb = float(traffic_gb_val)
                         if t_gb > 0:
