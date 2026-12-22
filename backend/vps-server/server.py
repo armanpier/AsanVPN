@@ -3058,6 +3058,7 @@ def sync_user_to_panels(user_data, target_panel_ids=None, allow_create: bool = F
     explicit_rem = int(rem_raw) if has_explicit_rem else None
     if has_explicit_rem and explicit_rem == 0:
         user_data["active"] = False
+        user_data["disabled_reason"] = user_data.get("disabled_reason") or "quota_exhausted"
 
     expire_ts = pqs.parse_epoch_seconds(user_data.get("expires_at"))
     if expire_ts and expire_ts < 1000000000:
@@ -3215,6 +3216,7 @@ def sync_user_to_panels(user_data, target_panel_ids=None, allow_create: bool = F
         user_data["traffic_remaining_bytes"] = calc_rem
         if calc_rem == 0:
             user_data["active"] = False
+            user_data["disabled_reason"] = user_data.get("disabled_reason") or "quota_exhausted"
     else:
         user_data["traffic_remaining_bytes"] = -1
 
@@ -5750,6 +5752,14 @@ class RequestHandler(BaseHTTPRequestHandler):
                     if v is not None:
                         user_record[k] = v
 
+                # Track explicit admin disable vs automated quota exhaustion
+                if "active" in body and body.get("active") is False:
+                    user_record["manually_disabled"] = True
+                    user_record["disabled_reason"] = str(body.get("disabled_reason") or "manual_admin")
+                elif "active" in body and body.get("active") is True:
+                    user_record["manually_disabled"] = False
+                    user_record.pop("disabled_reason", None)
+
                 if is_new_record:
                     req_source = str(body.get("source") or "").strip().lower()
                     if not req_source:
@@ -5835,6 +5845,7 @@ class RequestHandler(BaseHTTPRequestHandler):
                     user_record["active"] = True
                 if user_record.get("traffic_total_bytes", 0) > 0 and int(user_record.get("traffic_remaining_bytes", 0) or 0) == 0:
                     user_record["active"] = False
+                    user_record["disabled_reason"] = user_record.get("disabled_reason") or "quota_exhausted"
                 user_record["panel_usage_snapshots"] = {}
 
                 # Synchronize user across assigned panels (Option 1: create remote accounts ONLY on brand-new user creation)

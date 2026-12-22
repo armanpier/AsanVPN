@@ -213,7 +213,16 @@ def reconcile_user_quota_state(
                 "enabled": bool(st.get("enabled", True)),
             }
 
-    finite_panels = [(pid, st) for pid, st in existing_stats.items() if st["limit"] > 0]
+    # Exclude 1024-byte disabled sentinel placeholders from dragging an active user's quota to ~0
+    # whenever at least one other panel (or DB) holds real finite quota > 1024 bytes.
+    raw_finite = [(pid, st) for pid, st in existing_stats.items() if st["limit"] > 0]
+    has_real_finite = any(st["limit"] > 1024 for _, st in raw_finite)
+    db_total_chk = max(0, int(user_data.get("traffic_total_bytes") or 0))
+    db_rem_chk = int(user_data.get("traffic_remaining_bytes") or 0) if user_data.get("traffic_remaining_bytes") is not None else -1
+    if has_real_finite or (db_total_chk > 1024 and db_rem_chk > 1024):
+        finite_panels = [(pid, st) for pid, st in raw_finite if not (st["limit"] <= 1024 and not st["enabled"])]
+    else:
+        finite_panels = raw_finite
     finite_exps = [st["expire"] for st in existing_stats.values() if st["expire"] > 1_000_000_000]
 
     db_total = max(0, int(user_data.get("traffic_total_bytes") or 0))
@@ -258,7 +267,7 @@ def reconcile_user_quota_state(
             delta_u = max(0, st["used"] - prev_used)
             total_delta_used += delta_u
 
-            if st["limit"] > 0:
+            if st["limit"] > 0 and not (st["limit"] <= 1024 and not st["enabled"] and (db_rem > 1024 or any(x["limit"] > 1024 for _, x in finite_panels))):
                 if prev_lim > 0 and abs(st["limit"] - prev_lim) > tolerance_bytes:
                     external_finite_rems.append(st["rem"])
                 elif st["rem"] >= 0:
@@ -300,16 +309,21 @@ def reconcile_user_quota_state(
             target_exp = 0
 
     is_unlimited = target_rem < 0 or ref_total <= 0
+    is_expired = bool(target_exp > 1_000_000_000 and target_exp <= now_ts)
     if not is_unlimited and target_rem == 0:
         # Exhausted finite quota -> MUST disable user account everywhere (never turn into unlimited)
         target_active = False
     else:
         target_active = bool(user_data.get("active", True))
-        # On initial reconciliation or recharge recovery: if all panels were disabled manually vs active
-        if not has_baseline and not is_unlimited and target_rem > 0:
-            # If user had been wrongly zeroed/disabled in DB while panels have remaining quota (e.g. name collision), keep active
-            if db_rem == 0 and user_data.get("active") is False and all(st["enabled"] for st in existing_stats.values()):
-                target_active = True
+        # Auto-heal accidental non-manual disable whenever valid quota & expiry remain.
+        # Explicit admin disables set manually_disabled=True and are strictly preserved.
+        if (
+            not target_active
+            and not is_expired
+            and (is_unlimited or target_rem > 0)
+            and user_data.get("manually_disabled") is not True
+        ):
+            target_active = True
 
     panel_actions = {}
     new_snapshots = {}
