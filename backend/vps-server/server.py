@@ -2749,23 +2749,37 @@ def sync_rebecca_user(panel, user_data, safe_name, pin, traffic_total_bytes, exp
                     updated_obj = json.loads(res_put.read().decode("utf-8"))
                     sub_url = _extract_sub(updated_obj) or sub_url
                     used_traffic = max(used_traffic, safe_int(updated_obj.get("used_traffic"), 0))
+        except urllib.error.HTTPError as pe:
+            err_body = ""
+            try:
+                err_body = pe.read().decode("utf-8", errors="replace")[:400]
+            except Exception:
+                pass
+            logging.warning(f"[Rebecca] PUT user {matched_uname} error: HTTP {pe.code} {err_body}")
         except Exception as pe:
             logging.warning(f"[Rebecca] PUT user {matched_uname} error: {pe}")
         return (sub_url, matched_uname, used_traffic)
 
-    if force_disable or not allow_create:
+    if not allow_create:
         return ("", "", 0)
 
     service_id = resolve_rebecca_service_id(panel)
-    eff_limit = 0 if is_unlimited else pqs.compute_panel_target_limit(0, rem_target, False)
-    eff_active = bool(user_data.get("active", True)) and (not is_expired_ts) and (is_unlimited or rem_target > 0)
+    if force_disable:
+        eff_limit = 1024
+        eff_active = False
+    else:
+        eff_limit = 0 if is_unlimited else pqs.compute_panel_target_limit(0, rem_target, False)
+        eff_active = bool(user_data.get("active", True)) and (not is_expired_ts) and (is_unlimited or rem_target > 0)
+    post_expire = None if (eff_expire and eff_expire <= now_ts) else eff_expire
+    # Rebecca POST /api/user rejects status="disabled" with HTTP 400 ("invalid user status").
+    # Always create as "active" with a safe 1 KB cap when disabled, then immediately PUT status="disabled".
     post_body = {
         "username": safe_name,
         "service_id": service_id,
-        "data_limit": eff_limit,
+        "data_limit": eff_limit if eff_active else 1024,
         "data_limit_reset_strategy": "no_reset",
-        "expire": eff_expire,
-        "status": "active" if eff_active else "disabled",
+        "expire": post_expire,
+        "status": "active",
         "note": note_val,
     }
     try:
@@ -2780,11 +2794,42 @@ def sync_rebecca_user(panel, user_data, safe_name, pin, traffic_total_bytes, exp
                 cr_obj = json.loads(res_post.read().decode("utf-8"))
                 matched_uname = str(cr_obj.get("username") or safe_name).strip()
                 sub_url = _extract_sub(cr_obj)
-                logging.info(f"[Rebecca] Created user {matched_uname} (service_id={service_id}, limit={eff_limit})")
+                if not eff_active:
+                    dis_payload = {"status": "disabled"}
+                    if eff_limit and eff_limit != 1024:
+                        dis_payload["data_limit"] = eff_limit
+                    try:
+                        req_dis = urllib.request.Request(
+                            f"{base_url}/api/user/{urllib.parse.quote(matched_uname)}",
+                            data=json.dumps(dis_payload).encode("utf-8"),
+                            headers=headers,
+                            method="PUT",
+                        )
+                        with urllib.request.urlopen(req_dis, timeout=8, context=INSECURE_SSL_CTX) as res_dis:
+                            if res_dis.status == 200:
+                                dis_obj = json.loads(res_dis.read().decode("utf-8"))
+                                sub_url = _extract_sub(dis_obj) or sub_url
+                    except urllib.error.HTTPError as de:
+                        err_b = ""
+                        try:
+                            err_b = de.read().decode("utf-8", errors="replace")[:400]
+                        except Exception:
+                            pass
+                        logging.warning(f"[Rebecca] PUT disable newly-created user {matched_uname} error: HTTP {de.code} {err_b}")
+                    except Exception as de:
+                        logging.warning(f"[Rebecca] PUT disable newly-created user {matched_uname} error: {de}")
+                logging.info(f"[Rebecca] Created user {matched_uname} (service_id={service_id}, limit={eff_limit}, status={'active' if eff_active else 'disabled'})")
                 return (sub_url, matched_uname, 0)
+    except urllib.error.HTTPError as ce:
+        err_body = ""
+        try:
+            err_body = ce.read().decode("utf-8", errors="replace")[:400]
+        except Exception:
+            pass
+        logging.warning(f"[Rebecca] POST create user {safe_name} error: HTTP {ce.code} {err_body}")
     except Exception as ce:
         logging.warning(f"[Rebecca] POST create user {safe_name} error: {ce}")
-    return ("", safe_name, 0)
+    return ("", "", 0)
 
 def get_vip_panel_ids(panels: list) -> list:
     """Returns panel IDs explicitly enabled for VIP subscriptions in the dashboard."""
@@ -3041,7 +3086,13 @@ def sync_user_to_panels(user_data, target_panel_ids=None, allow_create: bool = F
                     kept["panel_priority"] = p_priority
                     all_cached_nodes.append(kept)
         else:
-            should_disable = (p_id in mappings) or (target_panel_ids is None and p_id not in disabled_maps)
+            has_disabled_acct = bool((disabled_maps.get(p_id) or {}).get("username"))
+            should_disable = (p_id in mappings) or (
+                not has_disabled_acct and (
+                    (target_panel_ids is None and p_id not in disabled_maps)
+                    or (allow_create and p_type == "rebecca" and (target_panel_ids is None or p_id in target_panel_ids))
+                )
+            )
             if should_disable:
                 d_sub = ""
                 d_uname = ""
@@ -3051,7 +3102,7 @@ def sync_user_to_panels(user_data, target_panel_ids=None, allow_create: bool = F
                     elif p_type in ("goguard", "guard", "solidlayer"):
                         d_sub, d_uname, _ = sync_goguard_user(p, user_data, safe_name, pin, total_bytes, expire_ts or None, allow_create=False, force_disable=True)
                     elif p_type == "rebecca":
-                        d_sub, d_uname, _ = sync_rebecca_user(p, user_data, safe_name, pin, total_bytes, expire_ts or None, allow_create=False, force_disable=True)
+                        d_sub, d_uname, _ = sync_rebecca_user(p, user_data, safe_name, pin, total_bytes, expire_ts or None, allow_create=(allow_create and not has_disabled_acct), force_disable=True)
                     elif p_type == "3xui":
                         d_sub_id, d_uname = sync_3xui_sqlite(user_data, allow_create=False, force_disable=True)
                         if d_sub_id:
@@ -5413,6 +5464,7 @@ class RequestHandler(BaseHTTPRequestHandler):
                 svc_default = [4] if p_type == "solidlayer" else [1]
                 p_goguard_services = normalize_goguard_service_ids(body.get("goguardServices"), default_ids=svc_default) if has_goguard_services else None
                 p_goguard_labels = body.get("goguardServiceLabels") if isinstance(body.get("goguardServiceLabels"), dict) else None
+                p_service_id = safe_int(body.get("serviceId"), 0) if "serviceId" in body else None
 
                 if not p_name or not p_url:
                     return self.send_json(400, {"error": "Missing required fields", "message": "نام و آدرس پنل الزامی هستند."})
@@ -5438,6 +5490,8 @@ class RequestHandler(BaseHTTPRequestHandler):
                             existing_panels[i]["goguardServices"] = p_goguard_services
                         if p_goguard_labels is not None:
                             existing_panels[i]["goguardServiceLabels"] = p_goguard_labels
+                        if p_service_id is not None and p_service_id > 0:
+                            existing_panels[i]["serviceId"] = p_service_id
                         saved_panel = existing_panels[i]
                         matched = True
                         break
@@ -5467,6 +5521,8 @@ class RequestHandler(BaseHTTPRequestHandler):
                         "lastSyncStatus": None,
                         "lastSyncMessage": None
                     }
+                    if p_service_id is not None and p_service_id > 0:
+                        saved_panel["serviceId"] = p_service_id
                     existing_panels.append(saved_panel)
 
                 db.put("__CONFIG_PANELS__", json.dumps(existing_panels, ensure_ascii=False))
@@ -5990,11 +6046,15 @@ class RequestHandler(BaseHTTPRequestHandler):
                     db.dump_to_backup_file()
 
                     # Dispatch full uniform cross-panel push in dedicated background thread for sub-second HTTP response
-                    # If syncing a SolidLayer panel (or explicit provision_missing), auto-create missing accounts for assigned users
+                    # If syncing a SolidLayer/Rebecca panel (or explicit provision_missing), auto-create missing accounts
                     provision_missing = bool(body.get("provision_missing", False))
                     solidlayer_pids = [
                         p.get("id") for p in target_panels
                         if p.get("id") and str(p.get("type") or "").lower() == "solidlayer"
+                    ]
+                    rebecca_pids = [
+                        p.get("id") for p in target_panels
+                        if p.get("id") and str(p.get("type") or "").lower() == "rebecca"
                     ]
                     def run_full_cross_push():
                         c_cnt = 0
@@ -6015,8 +6075,12 @@ class RequestHandler(BaseHTTPRequestHandler):
                                     spid in eff_pids and spid not in u_maps and spid not in u_dmaps
                                     for spid in solidlayer_pids
                                 )
-                                allow_c = provision_missing or need_sl_create
-                                if p_id and solidlayer_pids and p_id in solidlayer_pids and not provision_missing:
+                                need_rb_create = any(
+                                    rpid not in u_maps and not (u_dmaps.get(rpid) or {}).get("username")
+                                    for rpid in rebecca_pids
+                                )
+                                allow_c = provision_missing or need_sl_create or need_rb_create
+                                if p_id and ((solidlayer_pids and p_id in solidlayer_pids) or (rebecca_pids and p_id in rebecca_pids)) and not provision_missing:
                                     synced_u = sync_user_to_panels(u_obj, target_panel_ids=[p_id], allow_create=allow_c)
                                 else:
                                     synced_u = sync_user_to_panels(u_obj, allow_create=allow_c)
@@ -6190,6 +6254,10 @@ class RequestHandler(BaseHTTPRequestHandler):
                 p.get("id") for p in live_panels
                 if p.get("id") and str(p.get("type") or "").lower() == "solidlayer" and p.get("autoSync") is not False
             }
+            rebecca_pids = {
+                p.get("id") for p in live_panels
+                if p.get("id") and str(p.get("type") or "").lower() == "rebecca" and p.get("autoSync") is not False
+            }
             missing_assigned = [
                 pid for pid in user_panel_ids
                 if pid != "panel_3xui_default" and (pid not in cached_pids or pid not in user_maps)
@@ -6203,13 +6271,17 @@ class RequestHandler(BaseHTTPRequestHandler):
                 pid in solidlayer_pids and (pid not in user_maps or pid not in cached_pids) and pid not in user_disabled_maps
                 for pid in user_panel_ids
             )
-            if list(user.get("panel_ids") or []) != list(user_panel_ids) or missing_assigned or need_gg_provision or need_sl_provision:
+            need_rb_provision = bool(user.get("active", True)) and any(
+                pid in rebecca_pids and (pid not in user_maps or pid not in cached_pids) and not (user_disabled_maps.get(pid) or {}).get("username")
+                for pid in user_panel_ids
+            )
+            if list(user.get("panel_ids") or []) != list(user_panel_ids) or missing_assigned or need_gg_provision or need_sl_provision or need_rb_provision:
                 try:
                     user["panel_ids"] = user_panel_ids
                     sync_targets = list(user_panel_ids)
                     if need_gg_provision and "panel_goguard_default" not in sync_targets:
                         sync_targets.append("panel_goguard_default")
-                    user = sync_user_to_panels(user, target_panel_ids=sync_targets, allow_create=(need_gg_provision or need_sl_provision))
+                    user = sync_user_to_panels(user, target_panel_ids=sync_targets, allow_create=(need_gg_provision or need_sl_provision or need_rb_provision))
                     db.put(pin, json.dumps(user, ensure_ascii=False))
                 except Exception as tier_sync_e:
                     logging.warning(f"On-demand panel sync error for {pin}: {tier_sync_e}")
@@ -6240,7 +6312,9 @@ class RequestHandler(BaseHTTPRequestHandler):
                 p_name = (n.get("panel_name") or "").lower()
 
                 if not pid or pid == "custom_panel" or pid not in panel_prio_map:
-                    if any(k in raw_l for k in ["gridpointgo.com", "solidlayerco.com", "hyperlinklt.com", "hyperlinkbt.com"]) or "solidlayer" in p_name or "hyperlinklt" in srv or "hyperlinkbt" in srv:
+                    if any(k in raw_l for k in ["starzio.ir", "rebecca"]) or "rebecca" in p_name or "abrgozar" in p_name:
+                        pid = "panel_rebecca_default"
+                    elif any(k in raw_l for k in ["gridpointgo.com", "solidlayerco.com", "hyperlinklt.com", "hyperlinkbt.com"]) or "solidlayer" in p_name or "hyperlinklt" in srv or "hyperlinkbt" in srv:
                         pid = "panel_solidlayer_default"
                     elif any(k in raw_l for k in ["bertly.top", "erfjab.com", "fadaei.top", "sudopen.org"]) or "goguard" in p_name or "go guard" in p_name:
                         pid = "panel_goguard_default"
