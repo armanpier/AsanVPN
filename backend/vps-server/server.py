@@ -128,7 +128,7 @@ DEFAULT_INITIAL_PANELS = [
         "apiKey": "rk_e4kUeGh9WRTuKKh9InkPdIaG95xkIB2BLuK5QA1fHcA",
         "subBaseUrl": "https://ultra.starzio.ir",
         "autoSync": True,
-        "priority": 2,
+        "priority": 1,
         "normalEnabled": True,
         "vipEnabled": True,
         "unlimitedEnabled": False,
