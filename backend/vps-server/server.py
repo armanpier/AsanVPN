@@ -1778,15 +1778,45 @@ def get_pasarguard_auth_headers(panel: dict, force_refresh: bool = False) -> dic
 PASARGUARD_GROUP_CACHE = {}
 
 
-def get_pasarguard_group_ids(panel: dict, headers: dict) -> list:
-    """Discovers default group_ids for a PasarGuard panel (e.g. [4] on AppleMarket vs [1,2,3,6] on DarkLink)."""
-    explicit = panel.get("groupIds") or panel.get("group_ids")
-    if isinstance(explicit, list) and explicit:
-        return [int(g) for g in explicit]
+def fetch_pasarguard_allowed_group_ids(p_url: str, headers: dict) -> list:
+    """Reads live group IDs permitted for this PasarGuard admin via /api/groups/simple or /api/admin."""
+    p_url = (p_url or "").rstrip("/")
+    if not p_url:
+        return []
+    try:
+        req = urllib.request.Request(f"{p_url}/api/groups/simple", headers=headers)
+        with urllib.request.urlopen(req, timeout=8, context=INSECURE_SSL_CTX) as res:
+            if res.status == 200:
+                body = json.loads(res.read().decode("utf-8"))
+                groups = body.get("groups", []) if isinstance(body, dict) else (body if isinstance(body, list) else [])
+                gids = [int(g["id"]) for g in groups if isinstance(g, dict) and safe_int(g.get("id")) > 0]
+                if gids:
+                    return list(dict.fromkeys(gids))
+    except Exception:
+        pass
+    try:
+        req = urllib.request.Request(f"{p_url}/api/admin", headers=headers)
+        with urllib.request.urlopen(req, timeout=8, context=INSECURE_SSL_CTX) as res:
+            if res.status == 200:
+                body = json.loads(res.read().decode("utf-8"))
+                allowed = (((body.get("role") or {}).get("access") or {}).get("allowed_group_ids")) if isinstance(body, dict) else None
+                if isinstance(allowed, list) and allowed:
+                    return [int(g) for g in allowed if safe_int(g) > 0]
+    except Exception:
+        pass
+    return []
+
+
+def get_pasarguard_group_ids(panel: dict, headers: dict, force_refresh: bool = False) -> list:
+    """Discovers valid, role-permitted group_ids for a PasarGuard panel (never returns disallowed legacy group IDs)."""
     p_id = panel.get("id") or panel.get("url") or ""
-    if p_id in PASARGUARD_GROUP_CACHE and PASARGUARD_GROUP_CACHE[p_id]:
+    if not force_refresh and p_id in PASARGUARD_GROUP_CACHE and PASARGUARD_GROUP_CACHE[p_id]:
         return PASARGUARD_GROUP_CACHE[p_id]
     p_url = (panel.get("url") or "").rstrip("/")
+    allowed_gids = fetch_pasarguard_allowed_group_ids(p_url, headers)
+    explicit = panel.get("groupIds") or panel.get("group_ids")
+    if isinstance(explicit, list) and explicit and not allowed_gids:
+        return [int(g) for g in explicit]
     sampled_users = []
     try:
         req = urllib.request.Request(f"{p_url}/api/users?offset=0&limit=50", headers=headers)
@@ -1796,8 +1826,8 @@ def get_pasarguard_group_ids(panel: dict, headers: dict) -> list:
                 sampled_users = body.get("users", []) if isinstance(body, dict) else (body if isinstance(body, list) else [])
     except Exception:
         sampled_users = []
-    chosen = pqs.choose_pasarguard_default_group_ids(panel, sampled_users)
-    if chosen and sampled_users:
+    chosen = pqs.choose_pasarguard_default_group_ids(panel, sampled_users, allowed_group_ids=allowed_gids)
+    if chosen and (sampled_users or allowed_gids):
         PASARGUARD_GROUP_CACHE[p_id] = chosen
     return chosen
 
@@ -2251,18 +2281,57 @@ def sync_pasarguard_user(panel, user_data, safe_name, pin, traffic_total_bytes, 
         }
         if gids:
             create_body["group_ids"] = gids
-        create_payload = json.dumps(create_body).encode("utf-8")
-        try:
-            req_cr = urllib.request.Request(f"{p_url}/api/user", data=create_payload, headers=headers, method="POST")
+        def _post_create(body_dict):
+            req_cr = urllib.request.Request(
+                f"{p_url}/api/user",
+                data=json.dumps(body_dict).encode("utf-8"),
+                headers=headers,
+                method="POST",
+            )
             with urllib.request.urlopen(req_cr, timeout=8, context=INSECURE_SSL_CTX) as res_cr:
                 if res_cr.status in [200, 201]:
                     cr_data = json.loads(res_cr.read().decode("utf-8"))
-                    matched_uname = cr_data.get("username")
-                    sub_url = cr_data.get("subscription_url") or ""
-                    logging.info(f"[PasarGuard] Created user {matched_uname} on {panel.get('name')} with limit={eff_limit}, active={eff_active}")
+                    return (cr_data.get("username"), cr_data.get("subscription_url") or "")
+            return (None, "")
+
+        try:
+            matched_uname, sub_url = _post_create(create_body)
+            if matched_uname:
+                logging.info(f"[PasarGuard] Created user {matched_uname} on {panel.get('name')} with limit={eff_limit}, active={eff_active}, group_ids={create_body.get('group_ids')}")
+        except urllib.error.HTTPError as cr_http_err:
+            err_body = ""
+            try:
+                err_body = cr_http_err.read().decode("utf-8", errors="replace")[:400]
+            except Exception:
+                pass
+            logging.warning(f"[PasarGuard] Create error for {create_uname} on {panel.get('name')}: HTTP {cr_http_err.code} {err_body}")
+            if cr_http_err.code == 404 and "group" in err_body.lower():
+                PASARGUARD_GROUP_CACHE.pop(p_id, None)
+                refreshed_gids = get_pasarguard_group_ids(panel, headers, force_refresh=True)
+                if refreshed_gids and refreshed_gids != gids:
+                    create_body["group_ids"] = refreshed_gids
+                    try:
+                        matched_uname, sub_url = _post_create(create_body)
+                        if matched_uname:
+                            logging.info(f"[PasarGuard] Retry created user {matched_uname} on {panel.get('name')} with refreshed group_ids={refreshed_gids}")
+                    except Exception as retry_err:
+                        logging.warning(f"[PasarGuard] Retry create failed for {create_uname}: {retry_err}")
+            if not matched_uname:
+                # Idempotent recovery on 409 / already-exists: verify owner & bind cleanly
+                try:
+                    req_rec = urllib.request.Request(f"{p_url}/api/user/{urllib.parse.quote(create_uname)}", headers=headers)
+                    with urllib.request.urlopen(req_rec, timeout=6, context=INSECURE_SSL_CTX) as res_rec:
+                        if res_rec.status == 200:
+                            rec_data = json.loads(res_rec.read().decode("utf-8"))
+                            rec_note = str(rec_data.get("note") or "")
+                            if not pin or f"AsanVPN:{pin}" in rec_note or not pqs.is_conflicting_pin_username(rec_data.get("username") or "", pin):
+                                matched_uname = rec_data.get("username") or create_uname
+                                sub_url = rec_data.get("subscription_url") or ""
+                                used_traffic = safe_int(rec_data.get("used_traffic"))
+                except Exception:
+                    pass
         except Exception as cr_err:
             logging.warning(f"[PasarGuard] Create error for {create_uname} on {panel.get('name')}: {cr_err}")
-            # Idempotent recovery on 409 / already-exists: verify owner & bind cleanly
             try:
                 req_rec = urllib.request.Request(f"{p_url}/api/user/{urllib.parse.quote(create_uname)}", headers=headers)
                 with urllib.request.urlopen(req_rec, timeout=6, context=INSECURE_SSL_CTX) as res_rec:
@@ -6056,6 +6125,10 @@ class RequestHandler(BaseHTTPRequestHandler):
                         p.get("id") for p in target_panels
                         if p.get("id") and str(p.get("type") or "").lower() == "rebecca"
                     ]
+                    pasarguard_pids = [
+                        p.get("id") for p in target_panels
+                        if p.get("id") and ("pasarguard" in str(p.get("type") or "").lower() or "marzban" in str(p.get("type") or "").lower())
+                    ]
                     def run_full_cross_push():
                         c_cnt = 0
                         for u_pin in list(user_by_pin.keys()):
@@ -6079,8 +6152,12 @@ class RequestHandler(BaseHTTPRequestHandler):
                                     rpid not in u_maps and not (u_dmaps.get(rpid) or {}).get("username")
                                     for rpid in rebecca_pids
                                 )
-                                allow_c = provision_missing or need_sl_create or need_rb_create
-                                if p_id and ((solidlayer_pids and p_id in solidlayer_pids) or (rebecca_pids and p_id in rebecca_pids)) and not provision_missing:
+                                need_pg_create = any(
+                                    pgpid in eff_pids and pgpid not in u_maps and not (u_dmaps.get(pgpid) or {}).get("username")
+                                    for pgpid in pasarguard_pids
+                                )
+                                allow_c = provision_missing or need_sl_create or need_rb_create or need_pg_create
+                                if p_id and ((solidlayer_pids and p_id in solidlayer_pids) or (rebecca_pids and p_id in rebecca_pids) or (pasarguard_pids and p_id in pasarguard_pids)) and not provision_missing:
                                     synced_u = sync_user_to_panels(u_obj, target_panel_ids=[p_id], allow_create=allow_c)
                                 else:
                                     synced_u = sync_user_to_panels(u_obj, allow_create=allow_c)

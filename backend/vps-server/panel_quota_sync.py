@@ -119,27 +119,49 @@ def compute_panel_target_limit(panel_used: int, target_remaining: int, is_unlimi
     return used + int(target_remaining)
 
 
-def choose_pasarguard_default_group_ids(panel: dict, sampled_users: list = None) -> list:
+def choose_pasarguard_default_group_ids(panel: dict, sampled_users: list = None, allowed_group_ids: list = None) -> list:
     """
     Selects safe non-empty PasarGuard group_ids using:
-      1) Explicit panel configuration (`groupIds` / `group_ids`)
-      2) Most frequent non-empty `group_ids` observed across sampled users (ignoring empty `[]` entries)
-      3) Known panel defaults (`[4]` for AppleMarket, `[1, 2, 3, 6]` for DarkLink/TrafficFast)
-    Prevents ever provisioning or leaving PasarGuard accounts with `group_ids=[]` (0 links).
+      1) Explicit panel configuration (`groupIds` / `group_ids`) intersected with `allowed_group_ids` (when known)
+      2) Most frequent non-empty `group_ids` observed across sampled users ONLY when every ID is in `allowed_group_ids`
+      3) Known panel defaults (`[4]` for AppleMarket, `[1, 2, 3, 6]` for DarkLink/TrafficFast) intersected with `allowed_group_ids`
+      4) All `allowed_group_ids` when known
+    Prevents ever provisioning PasarGuard accounts with legacy/disallowed IDs (HTTP 404 Group not found) or `group_ids=[]`.
     """
     from collections import Counter
 
+    allowed_list = []
+    if isinstance(allowed_group_ids, list):
+        for g in allowed_group_ids:
+            try:
+                gi = int(g)
+                if gi > 0 and gi not in allowed_list:
+                    allowed_list.append(gi)
+            except (TypeError, ValueError):
+                pass
+    allowed_set = set(allowed_list)
+
     explicit = (panel or {}).get("groupIds") or (panel or {}).get("group_ids")
     if isinstance(explicit, list) and explicit:
-        return [int(g) for g in explicit]
+        exp_ids = [int(g) for g in explicit]
+        if not allowed_set:
+            return exp_ids
+        filtered = [g for g in exp_ids if g in allowed_set]
+        if filtered:
+            return filtered
 
     if isinstance(sampled_users, list) and sampled_users:
         gid_counts = Counter()
         for u in sampled_users:
             if isinstance(u, dict) and isinstance(u.get("group_ids"), list) and u["group_ids"]:
-                gid_counts[tuple(int(g) for g in u["group_ids"])] += 1
+                cand = tuple(int(g) for g in u["group_ids"])
+                if not allowed_set or all(g in allowed_set for g in cand):
+                    gid_counts[cand] += 1
         if gid_counts:
             return list(gid_counts.most_common(1)[0][0])
+
+    if allowed_list:
+        return list(allowed_list)
 
     p_id = str((panel or {}).get("id") or "").lower()
     p_url = str((panel or {}).get("url") or "").lower()
