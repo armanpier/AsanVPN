@@ -36,6 +36,17 @@ PORT = 80
 DB_PATH = "/etc/asanvpn/asanvpn.db"
 BACKUP_PATH = "/etc/asanvpn/data.json"
 DASHBOARD_HTML_PATH = "/etc/asanvpn/dashboard.html"
+IOS_PORTAL_HTML_PATH = "/etc/asanvpn/ios_portal.html"
+SUB_PUBLIC_BASE_URL = os.environ.get("ASANVPN_SUB_URL", "https://sub.asancloud.top").rstrip("/")
+IOS_PUBLIC_BASE_URL = os.environ.get("ASANVPN_PUBLIC_URL", "https://asancloud.top").rstrip("/")
+PANEL_SHORT_PREFIXES = {
+    "panel_rebecca_default": "[RB]",
+    "panel_pasarguard_default": "[PG]",
+    "panel_pasarguard_applemarket": "[AM]",
+    "panel_solidlayer_default": "[SL]",
+    "panel_3xui_default": "[3X]",
+    "panel_goguard_default": "[GG]",
+}
 ADMIN_PASSWORD = "Arman4237340"
 SUPPORT_PHONE = "+989120000000"
 SUPPORT_TELEGRAM = "AsanSupport"
@@ -4697,6 +4708,253 @@ def reconcile_user_devices(user: dict, device_id: str, now: int) -> tuple[bool, 
     return True, max_dev, True
 
 
+def get_sub_public_base_url() -> str:
+    try:
+        custom = (db.get("__SUB_PUBLIC_BASE_URL__") or "").strip().rstrip("/")
+        if custom.startswith("https://") or custom.startswith("http://"):
+            return custom
+    except Exception:
+        pass
+    return SUB_PUBLIC_BASE_URL
+
+
+def ensure_user_sub_token(pin: str, user: dict, persist: bool = True) -> str:
+    """Returns a stable 24-char URL-safe secret subscription token for a user, creating one if absent."""
+    tok = str(user.get("sub_token") or "").strip()
+    if len(tok) >= 16 and re.fullmatch(r"[A-Za-z0-9_-]+", tok):
+        return tok
+    tok = secrets.token_urlsafe(18)
+    user["sub_token"] = tok
+    if persist and pin:
+        try:
+            db.put(str(pin), json.dumps(user, ensure_ascii=False))
+        except Exception as e:
+            logging.warning(f"[UnifiedSub] Failed persisting sub_token for {pin}: {e}")
+    return tok
+
+
+def rotate_user_sub_token(pin: str) -> tuple:
+    """Immediately revokes the old unified subscription URL and mints a fresh token."""
+    raw = db.get(str(pin))
+    if not raw:
+        return (None, None)
+    user = json.loads(raw)
+    new_tok = secrets.token_urlsafe(18)
+    user["sub_token"] = new_tok
+    user["sub_token_rotated_at"] = int(time.time())
+    db.put(str(pin), json.dumps(user, ensure_ascii=False))
+    return (new_tok, f"{get_sub_public_base_url()}/sub/{new_tok}")
+
+
+def build_user_sub_url(pin: str, user: dict, persist: bool = True) -> str:
+    tok = ensure_user_sub_token(pin, user, persist=persist)
+    return f"{get_sub_public_base_url()}/sub/{tok}"
+
+
+def find_user_by_sub_token(sub_token: str):
+    """Constant-time lookup of a user record by their secret sub_token."""
+    clean = str(sub_token or "").strip()
+    if len(clean) < 16 or not re.fullmatch(r"[A-Za-z0-9_-]+", clean):
+        return (None, None)
+    matched_pin = None
+    matched_user = None
+    for u in db.get_all_full_users():
+        cand = str(u.get("sub_token") or "").strip()
+        if cand and hmac.compare_digest(cand, clean):
+            matched_pin = str(u.get("pin") or "").strip()
+            matched_user = u
+    return (matched_pin, matched_user)
+
+
+def get_panel_short_prefix(panel_id: str, panel_name: str = "") -> str:
+    pid = str(panel_id or "").strip().lower()
+    if pid in PANEL_SHORT_PREFIXES:
+        return PANEL_SHORT_PREFIXES[pid]
+    pname = str(panel_name or "").lower()
+    if "rebecca" in pname or "abrgozar" in pname:
+        return "[RB]"
+    if "pasarguard" in pname or "پاسارگاد" in pname:
+        return "[PG]"
+    if "solidlayer" in pname or "node" in pname:
+        return "[SL]"
+    if "3x" in pname or "۳x" in pname:
+        return "[3X]"
+    if "goguard" in pname or "گوگارد" in pname:
+        return "[GG]"
+    return ""
+
+
+def prefix_proxy_link_remark(raw_link: str, prefix: str) -> str:
+    """Prepends a short panel tag (e.g. '[RB] ') to a proxy URI remark without breaking query params."""
+    link = str(raw_link or "").strip()
+    tag = str(prefix or "").strip()
+    if not link or not tag:
+        return link
+    if link.lower().startswith("vmess://"):
+        b64_part = link[8:].strip()
+        pad = (-len(b64_part)) % 4
+        try:
+            obj = json.loads(base64.b64decode(b64_part + ("=" * pad)).decode("utf-8", errors="ignore"))
+            ps = str(obj.get("ps") or "").strip()
+            if not ps.startswith(tag):
+                obj["ps"] = f"{tag} {ps}".strip()
+            new_b64 = base64.b64encode(json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")).decode("ascii")
+            return f"vmess://{new_b64}"
+        except Exception:
+            return link
+    if "#" in link:
+        base_part, frag = link.rsplit("#", 1)
+        dec = urllib.parse.unquote(frag).strip()
+        if not dec.startswith(tag):
+            dec = f"{tag} {dec}".strip()
+        return f"{base_part}#{urllib.parse.quote(dec, safe='')}"
+    return f"{link}#{urllib.parse.quote(tag, safe='')}"
+
+
+def build_unified_subscription_payload(pin: str, user: dict, live_panels: list = None, raw_format: bool = False):
+    """
+    Builds a universal Base64 (or raw plaintext) subscription payload aggregating all proxy links
+    from panels eligible for this user's subscription tier:
+      - Normal users: strictly EXCLUDES panel_goguard_default (matching Android visibility rules).
+      - Adds short panel prefixes ([RB], [PG], [SL], [3X], [GG]) to every node remark.
+      - Sorted ascending by live panel_priority and deduplicated.
+    Returns (body_bytes, headers_dict, status_code).
+    """
+    now_ts = int(time.time())
+    if live_panels is None:
+        try:
+            p_raw = db.get("__CONFIG_PANELS__")
+            live_panels = json.loads(p_raw) if p_raw else list(DEFAULT_INITIAL_PANELS)
+        except Exception:
+            live_panels = list(DEFAULT_INITIAL_PANELS)
+
+    panel_prio_map = {p["id"]: int(p.get("priority", 1)) for p in live_panels if p.get("id")}
+    panel_name_map = {p["id"]: p.get("name") or "" for p in live_panels if p.get("id")}
+
+    user_tier = _normalize_subscription_tier(user)
+    eligible_pids = list(get_effective_panel_ids_for_user(user, live_panels))
+    if user_tier == "normal":
+        eligible_pids = [pid for pid in eligible_pids if pid != "panel_goguard_default"]
+    eligible_set = set(eligible_pids)
+
+    total_bytes = max(0, safe_int(user.get("traffic_total_bytes"), 0))
+    rem_raw = user.get("traffic_remaining_bytes")
+    is_unlimited = (user_tier == "unlimited") or (total_bytes <= 0) or (rem_raw is not None and safe_int(rem_raw, -1) < 0)
+    if is_unlimited:
+        used_bytes = 0
+        header_total = 0
+        remaining_bytes = -1
+    else:
+        remaining_bytes = max(0, safe_int(rem_raw, total_bytes)) if rem_raw is not None else total_bytes
+        used_bytes = max(0, total_bytes - remaining_bytes)
+        header_total = total_bytes
+
+    expire_ts = max(0, pqs.parse_epoch_seconds(user.get("expires_at")) or 0)
+    is_expired = bool(expire_ts > 0 and expire_ts <= now_ts)
+    is_exhausted = (not is_unlimited) and (remaining_bytes <= 0)
+    is_disabled = (user.get("active", True) is False)
+
+    disp_name = str(user.get("name") or "AsanVPN").strip()[:40]
+    title_b64 = base64.b64encode(f"AsanVPN - {disp_name}".encode("utf-8")).decode("ascii")
+    headers = {
+        "Content-Type": "text/plain; charset=utf-8",
+        "Subscription-Userinfo": f"upload=0; download={used_bytes if not (is_disabled or is_expired or is_exhausted) else (header_total or 1)}; total={header_total}; expire={expire_ts}",
+        "Profile-Title": f"base64:{title_b64}",
+        "Profile-Update-Interval": "1",
+        "Support-URL": f"https://t.me/{SUPPORT_TELEGRAM.lstrip('@')}",
+        "Content-Disposition": 'attachment; filename="AsanVPN.txt"',
+        "Cache-Control": "no-cache, no-store, must-revalidate",
+    }
+
+    if is_disabled or is_expired or is_exhausted:
+        state_lbl = "expired" if is_expired else ("exhausted" if is_exhausted else "disabled")
+        fa_lbl = "اشتراک منقضی شده است" if is_expired else ("حجم اشتراک به پایان رسیده است" if is_exhausted else "اشتراک غیرفعال است")
+        headers["X-Asan-Status"] = state_lbl
+        dummy = f"vless://00000000-0000-0000-0000-000000000000@127.0.0.1:443?security=none#{urllib.parse.quote(fa_lbl, safe='')}"
+        payload = dummy.encode("utf-8") if raw_format else base64.b64encode(dummy.encode("utf-8"))
+        return (payload, headers, 200)
+
+    nodes = list(user.get("cached_nodes") or [])
+    if "panel_3xui_default" in eligible_set:
+        try:
+            live_3xui = get_live_3xui_nodes_for_user(user)
+            if live_3xui:
+                nodes = live_3xui + [n for n in nodes if n.get("panel_id") != "panel_3xui_default"]
+        except Exception:
+            pass
+
+    enriched = []
+    for n in nodes:
+        if not isinstance(n, dict):
+            continue
+        rl = str(n.get("raw_link") or "").strip()
+        if not rl or "://" not in rl:
+            continue
+        pid = str(n.get("panel_id") or "").strip()
+        if not pid or pid not in panel_prio_map:
+            rl_l = rl.lower()
+            pname_l = str(n.get("panel_name") or "").lower()
+            if any(k in rl_l for k in ("starzio.ir", "rebecca")) or "rebecca" in pname_l or "abrgozar" in pname_l:
+                pid = "panel_rebecca_default"
+            elif any(k in rl_l for k in ("gridpointgo.com", "solidlayerco.com", "hyperlinklt.com", "hyperlinkbt.com")) or "solidlayer" in pname_l:
+                pid = "panel_solidlayer_default"
+            elif any(k in rl_l for k in ("bertly.top", "erfjab.com", "fadaei.top", "sudopen.org")) or "goguard" in pname_l:
+                pid = "panel_goguard_default"
+            elif "trafficfast" in rl_l or "darklink" in rl_l or "pasarguard" in pname_l:
+                pid = "panel_pasarguard_default"
+            elif "85.202.207.115" in rl_l or "3x" in pname_l:
+                pid = "panel_3xui_default"
+        if eligible_set and pid not in eligible_set:
+            continue
+        if user_tier == "normal" and pid == "panel_goguard_default":
+            continue
+        prio = panel_prio_map.get(pid, safe_int(n.get("panel_priority"), 99))
+        prefix = get_panel_short_prefix(pid, panel_name_map.get(pid, n.get("panel_name") or ""))
+        enriched.append((prio, pid, prefix, rl))
+
+    enriched.sort(key=lambda x: x[0])
+    seen = set()
+    lines = []
+    for _, _, prefix, rl in enriched:
+        if rl in seen:
+            continue
+        seen.add(rl)
+        lines.append(prefix_proxy_link_remark(rl, prefix))
+
+    raw_text = "\n".join(lines)
+    headers["X-Asan-Node-Count"] = str(len(lines))
+    payload = raw_text.encode("utf-8") if raw_format else base64.b64encode(raw_text.encode("utf-8"))
+    return (payload, headers, 200)
+
+
+IOS_APP_ICON_SVG = (
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 180">'
+    '<defs>'
+    '<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">'
+    '<stop offset="0%" stop-color="#0F172A"/>'
+    '<stop offset="100%" stop-color="#064E3B"/>'
+    '</linearGradient>'
+    '<linearGradient id="bolt" x1="0" y1="0" x2="1" y2="1">'
+    '<stop offset="0%" stop-color="#34D399"/>'
+    '<stop offset="100%" stop-color="#0EA5E9"/>'
+    '</linearGradient>'
+    '</defs>'
+    '<rect width="180" height="180" rx="42" fill="url(#bg)"/>'
+    '<path d="M90 26L142 46V86C142 121 119 147 90 158C61 147 38 121 38 86V46L90 26Z" '
+    'fill="rgba(52,211,153,0.12)" stroke="url(#bolt)" stroke-width="5"/>'
+    '<path d="M97 52L64 98H89L82 128L116 82H91L97 52Z" fill="url(#bolt)"/>'
+    '</svg>'
+)
+
+
+def _format_admin_user_with_links(pin: str, user_dict: dict) -> dict:
+    out = dict(user_dict)
+    if pin and str(pin).isdigit():
+        out["sub_url"] = build_user_sub_url(pin, user_dict, persist=True)
+        out["ios_url"] = f"{IOS_PUBLIC_BASE_URL}/ios?pin={pin}"
+    return out
+
+
 class RequestHandler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -4800,6 +5058,94 @@ class RequestHandler(BaseHTTPRequestHandler):
             self.send_header("Location", "/")
             self.send_cors_headers()
             self.end_headers()
+            return
+
+        # iPhone Web App (PWA) & Manifest & Icon
+        if path in ["/ios", "/ios/"]:
+            html_path = IOS_PORTAL_HTML_PATH
+            if not os.path.exists(html_path):
+                local_cand = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ios_portal.html")
+                if os.path.exists(local_cand):
+                    html_path = local_cand
+            if os.path.exists(html_path):
+                with open(html_path, "rb") as f:
+                    html_bytes = f.read()
+                self.send_response(200)
+                self.send_header("Content-Type", "text/html; charset=utf-8")
+                self.send_header("Content-Length", str(len(html_bytes)))
+                self.send_header("Cache-Control", "no-cache, no-store, must-revalidate")
+                self.send_cors_headers()
+                self.end_headers()
+                if self.command != "HEAD":
+                    self.wfile.write(html_bytes)
+                    try:
+                        self.wfile.flush()
+                    except Exception:
+                        pass
+                return
+            return self.send_json(404, {"error": "iOS portal template not found"})
+
+        if path == "/ios/manifest.webmanifest":
+            manifest = {
+                "name": "آسان وی‌پی‌ان — آیفون",
+                "short_name": "AsanVPN",
+                "description": "مدیریت اشتراک و اتصال هوشمند آیفون آسان وی‌پی‌ان",
+                "start_url": "/ios",
+                "scope": "/ios",
+                "display": "standalone",
+                "orientation": "portrait",
+                "background_color": "#0B1120",
+                "theme_color": "#10B981",
+                "lang": "fa",
+                "dir": "rtl",
+                "icons": [
+                    {"src": "/ios/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable"}
+                ],
+            }
+            raw = json.dumps(manifest, ensure_ascii=False).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/manifest+json; charset=utf-8")
+            self.send_header("Content-Length", str(len(raw)))
+            self.send_header("Cache-Control", "public, max-age=3600")
+            self.send_cors_headers()
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(raw)
+            return
+
+        if path == "/ios/icon.svg":
+            svg_bytes = IOS_APP_ICON_SVG.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "image/svg+xml; charset=utf-8")
+            self.send_header("Content-Length", str(len(svg_bytes)))
+            self.send_header("Cache-Control", "public, max-age=86400")
+            self.send_cors_headers()
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(svg_bytes)
+            return
+
+        # Unified per-user subscription URL for iOS / standard proxy clients (Hiddify, Karing, V2Box)
+        if path.startswith("/sub/"):
+            token = path[len("/sub/"):].strip().strip("/")
+            qs = urllib.parse.parse_qs(parsed.query)
+            raw_fmt = str((qs.get("format") or [""])[0] or "").strip().lower() in ("raw", "plain", "txt")
+            u_pin, u_obj = find_user_by_sub_token(token)
+            if not u_pin or not u_obj:
+                return self.send_json(404, {"error": "Subscription not found or revoked"})
+            body_bytes, sub_headers, status_code = build_unified_subscription_payload(u_pin, u_obj, raw_format=raw_fmt)
+            self.send_response(status_code)
+            for hk, hv in sub_headers.items():
+                self.send_header(hk, hv)
+            self.send_header("Content-Length", str(len(body_bytes)))
+            self.send_cors_headers()
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body_bytes)
+                try:
+                    self.wfile.flush()
+                except Exception:
+                    pass
             return
 
         # Admin Dashboard Frontend
@@ -5033,7 +5379,7 @@ class RequestHandler(BaseHTTPRequestHandler):
             raw = db.get(pin)
             if raw:
                 try:
-                    return self.send_json(200, {"success": True, "user": json.loads(raw)})
+                    return self.send_json(200, {"success": True, "user": _format_admin_user_with_links(pin, json.loads(raw))})
                 except Exception:
                     pass
             return self.send_json(404, {"error": "User not found", "message": "کاربر یافت نشد."})
@@ -5043,6 +5389,17 @@ class RequestHandler(BaseHTTPRequestHandler):
             if not self.check_admin_auth():
                 return self.send_json(401, {"error": "Unauthorized", "message": "رمز عبور یا توکن مدیریت نامعتبر است"})
             users = db.get_all_users()
+            for u_it in users:
+                u_pin_i = str(u_it.get("pin") or "").strip()
+                if u_pin_i.isdigit():
+                    raw_i = db.get(u_pin_i)
+                    if raw_i:
+                        try:
+                            full_i = json.loads(raw_i)
+                            u_it["sub_url"] = build_user_sub_url(u_pin_i, full_i, persist=True)
+                            u_it["ios_url"] = f"{IOS_PUBLIC_BASE_URL}/ios?pin={u_pin_i}"
+                        except Exception:
+                            pass
             return self.send_json(200, {
                 "total": len(users),
                 "users": users
@@ -6305,6 +6662,83 @@ class RequestHandler(BaseHTTPRequestHandler):
                 "server_time": now,
                 "user_info": self._build_user_info(pin, user, devices, max_dev, now),
                 "telemetry": get_telemetry_config(),
+            })
+
+        # ADMIN: Rotate / revoke unified iPhone subscription URL without changing PIN or Android app
+        if path == "/api/v1/admin/user/rotate_sub_token":
+            if not self.check_admin_auth():
+                return self.send_json(401, {"error": "Unauthorized", "message": "رمز عبور یا توکن مدیریت نامعتبر است"})
+            pin = str(body.get("pin") or "").strip()
+            new_tok, new_url = rotate_user_sub_token(pin)
+            if not new_tok:
+                return self.send_json(404, {"success": False, "error": "کاربر یافت نشد."})
+            return self.send_json(200, {
+                "success": True,
+                "pin": pin,
+                "sub_url": new_url,
+                "ios_url": f"{IOS_PUBLIC_BASE_URL}/ios?pin={pin}",
+                "message": "لینک ساب‌اسکریپشن قبلی باطل شد و لینک جدید ساخته شد."
+            })
+
+        # iOS WEB APP: Lightweight PIN login (does NOT consume Android hardware device_id slot)
+        if path == "/api/v1/ios/login":
+            pin = str(body.get("pin", "")).strip()
+            ip_key, _ = self._get_rate_limit_keys("ios_web")
+            is_locked, rem_sec = check_rate_limit(ip_key, "")
+            if is_locked:
+                return self.send_json(429, {
+                    "status": "locked",
+                    "message_fa": f"تعداد تلاش‌های ناموفق زیاد بوده است. لطفاً {max(1, rem_sec // 60)} دقیقه دیگر تلاش کنید.",
+                    "retry_after_seconds": rem_sec
+                })
+            if not pin or not pin.isdigit() or len(pin) not in (8, 10):
+                record_failed_attempt(ip_key, "")
+                return self.send_json(400, {
+                    "status": "invalid",
+                    "message_fa": "کد اشتراک باید ۸ یا ۱۰ رقم عددی باشد."
+                })
+            raw_user = db.get(pin)
+            if not raw_user:
+                record_failed_attempt(ip_key, "")
+                return self.send_json(401, {
+                    "status": "invalid",
+                    "message_fa": "کد اشتراک وارد شده معتبر نیست."
+                })
+            clear_rate_limit(ip_key, "")
+            user = json.loads(raw_user)
+            now = int(time.time())
+            user_tier = _normalize_subscription_tier(user)
+            total_bytes = max(0, safe_int(user.get("traffic_total_bytes"), 0))
+            rem_raw = user.get("traffic_remaining_bytes")
+            is_unlimited = (user_tier == "unlimited") or (total_bytes <= 0) or (rem_raw is not None and safe_int(rem_raw, -1) < 0)
+            rem_bytes = -1 if is_unlimited else max(0, safe_int(rem_raw, total_bytes))
+            expire_ts = max(0, pqs.parse_epoch_seconds(user.get("expires_at")) or 0)
+            days_left = max(0, (expire_ts - now) // 86400) if expire_ts > 0 else "نامحدود"
+            is_expired = bool(expire_ts > 0 and expire_ts <= now)
+            is_exhausted = (not is_unlimited) and (rem_bytes <= 0)
+            is_active = bool(user.get("active", True)) and (not is_expired) and (not is_exhausted)
+
+            sub_url = build_user_sub_url(pin, user, persist=True)
+            _, sub_hdrs, _ = build_unified_subscription_payload(pin, user, raw_format=True)
+            node_count = safe_int(sub_hdrs.get("X-Asan-Node-Count"), 0) if is_active else 0
+
+            return self.send_json(200, {
+                "status": "success",
+                "server_time": now,
+                "sub_url": sub_url,
+                "ios_url": f"{IOS_PUBLIC_BASE_URL}/ios?pin={pin}",
+                "user_info": {
+                    "name": user.get("name") or "کاربر گرامی",
+                    "tier": user_tier,
+                    "active": is_active,
+                    "expired": is_expired,
+                    "exhausted": is_exhausted,
+                    "days_left": days_left,
+                    "expires_at": expire_ts,
+                    "traffic_remaining_bytes": rem_bytes,
+                    "traffic_total_bytes": 0 if is_unlimited else total_bytes,
+                    "node_count": node_count,
+                }
             })
 
         # CLIENT: Connect endpoint (< 2ms instant response)

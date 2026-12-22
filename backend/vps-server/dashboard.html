@@ -663,6 +663,26 @@
           </div>
         </div>
 
+        <!-- UNIFIED IPHONE / SUBSCRIPTION LINK -->
+        <div class="p-3 rounded-xl bg-slate-900/90 border border-emerald-500/30 space-y-2">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <span class="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
+              <i class="fa-brands fa-apple text-sm"></i>
+              <span>لینک یکپارچه ساب و وب‌اپ آیفون</span>
+            </span>
+            <div class="flex items-center gap-1.5">
+              <a id="edit-ios-portal-link" href="#" target="_blank" rel="noopener" class="px-2 py-1 text-[11px] rounded-lg bg-sky-600/20 hover:bg-sky-600/30 text-sky-300 border border-sky-500/30 transition">باز کردن وب‌اپ</a>
+              <button type="button" onclick="rotateEditUserSubToken()" class="px-2 py-1 text-[11px] rounded-lg bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30 transition" title="باطل کردن لینک قبلی و ساخت لینک جدید">
+                <i class="fa-solid fa-rotate"></i> ریست لینک
+              </button>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <input type="text" id="edit-unified-sub-url" readonly dir="ltr" placeholder="در حال بارگذاری..." class="flex-1 bg-slate-950/90 border border-slate-700 rounded-lg px-2.5 py-1.5 text-left font-mono text-[11px] text-slate-300 outline-none">
+            <button type="button" onclick="copyEditUnifiedSubUrl()" class="px-2.5 py-1.5 text-[11px] font-bold rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/30 transition shrink-0">کپی</button>
+          </div>
+        </div>
+
         <details class="text-xs text-slate-400 group">
           <summary class="cursor-pointer hover:text-slate-200 text-xs py-1 select-none flex items-center gap-1.5 list-none">
             <i class="fa-solid fa-chevron-left text-[10px] text-slate-500 group-open:-rotate-90 transition-transform"></i>
@@ -778,6 +798,26 @@
           </label>
           <div id="edit-user-panels-container" class="space-y-1.5 max-h-36 overflow-y-auto p-2.5 bg-slate-900/90 border border-slate-700 rounded-xl custom-scrollbar">
             <!-- Dynamically populated panel checkboxes -->
+          </div>
+        </div>
+
+        <!-- UNIFIED IPHONE / SUBSCRIPTION LINK -->
+        <div class="p-3 rounded-xl bg-slate-900/90 border border-emerald-500/30 space-y-2">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <span class="text-xs font-bold text-emerald-300 flex items-center gap-1.5">
+              <i class="fa-brands fa-apple text-sm"></i>
+              <span>لینک یکپارچه ساب و وب‌اپ آیفون</span>
+            </span>
+            <div class="flex items-center gap-1.5">
+              <a id="edit-ios-portal-link" href="#" target="_blank" rel="noopener" class="px-2 py-1 text-[11px] rounded-lg bg-sky-600/20 hover:bg-sky-600/30 text-sky-300 border border-sky-500/30 transition">باز کردن وب‌اپ</a>
+              <button type="button" onclick="rotateEditUserSubToken()" class="px-2 py-1 text-[11px] rounded-lg bg-rose-600/20 hover:bg-rose-600/30 text-rose-300 border border-rose-500/30 transition" title="باطل کردن لینک قبلی و ساخت لینک جدید">
+                <i class="fa-solid fa-rotate"></i> ریست لینک
+              </button>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5">
+            <input type="text" id="edit-unified-sub-url" readonly dir="ltr" placeholder="در حال بارگذاری..." class="flex-1 bg-slate-950/90 border border-slate-700 rounded-lg px-2.5 py-1.5 text-left font-mono text-[11px] text-slate-300 outline-none">
+            <button type="button" onclick="copyEditUnifiedSubUrl()" class="px-2.5 py-1.5 text-[11px] font-bold rounded-lg bg-emerald-600/25 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/30 transition shrink-0">کپی</button>
           </div>
         </div>
 
@@ -1514,6 +1554,50 @@
       const badge = document.getElementById('edit-devices-status-badge');
       if (badge) {
         badge.innerText = maxDev <= 0 ? (boundDevices.length + ' گوشی فعال') : (boundDevices.length + ' از ' + maxDev + ' گوشی ثبت شده');
+      }
+
+      const subInput = document.getElementById('edit-unified-sub-url');
+      if (subInput) subInput.value = user.sub_url || '';
+      const iosLink = document.getElementById('edit-ios-portal-link');
+      if (iosLink) iosLink.href = user.ios_url || (`https://asancloud.top/ios?pin=${encodeURIComponent(user.pin || '')}`);
+    }
+
+    function copyEditUnifiedSubUrl() {
+      const el = document.getElementById('edit-unified-sub-url');
+      if (!el || !el.value) return;
+      navigator.clipboard?.writeText(el.value).then(() => {
+        Swal.fire({ toast: true, position: 'top-end', icon: 'success', title: 'لینک ساب کپی شد', showConfirmButton: false, timer: 1800 });
+      }).catch(() => {
+        el.select();
+        document.execCommand('copy');
+      });
+    }
+
+    async function rotateEditUserSubToken() {
+      const pin = document.getElementById('edit-pin-val').value;
+      if (!pin) return;
+      const confirm = await Swal.fire({
+        icon: 'warning',
+        title: 'باطل کردن لینک ساب قبلی؟',
+        text: 'لینک قبلی بلافاصله از کار می‌افتد و کاربر باید لینک جدید را در Hiddify / Karing / V2Box اضافه کند. برنامه اندروید تحت تأثیر قرار نمی‌گیرد.',
+        showCancelButton: true,
+        confirmButtonText: 'بله، ریست شود',
+        cancelButtonText: 'انصراف'
+      });
+      if (!confirm.isConfirmed) return;
+      const { ok, data } = await fetchJson('/api/v1/admin/user/rotate_sub_token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Admin-Token': currentToken },
+        body: JSON.stringify({ pin })
+      });
+      if (ok && data && data.sub_url) {
+        const subInput = document.getElementById('edit-unified-sub-url');
+        if (subInput) subInput.value = data.sub_url;
+        const idx = cachedUsers.findIndex(u => u.pin === pin);
+        if (idx >= 0) cachedUsers[idx].sub_url = data.sub_url;
+        Swal.fire({ icon: 'success', title: 'لینک جدید ساخته شد', text: 'لینک قبلی با موفقیت باطل شد.' });
+      } else {
+        Swal.fire({ icon: 'error', title: 'خطا', text: (data && data.error) || 'خطا در ریست لینک ساب' });
       }
     }
 

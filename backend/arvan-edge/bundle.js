@@ -302,6 +302,19 @@ async function handleRequest(request) {
       if (ct) respHeaders.set('Content-Type', ct);
       const sc = response.headers.get('set-cookie');
       if (sc) respHeaders.set('Set-Cookie', sc);
+      for (const h of [
+        'subscription-userinfo',
+        'profile-title',
+        'profile-update-interval',
+        'profile-web-page-url',
+        'support-url',
+        'content-disposition',
+        'x-asan-status',
+        'x-asan-node-count'
+      ]) {
+        const hv = response.headers.get(h);
+        if (hv) respHeaders.set(h, hv);
+      }
       respHeaders.set('Access-Control-Allow-Origin', '*');
       respHeaders.set('Access-Control-Allow-Headers', 'Content-Type, X-Admin-Token, X-Edge-Secret, X-Asan-Edition');
       respHeaders.set('Cache-Control', 'no-cache, no-store, must-revalidate');

@@ -1,0 +1,1143 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="AsanVPN">
+  <meta name="theme-color" content="#0B1120" id="meta-theme-color">
+  <title>آسان وی‌پی‌ان | نسخه آیفون</title>
+  <link rel="manifest" href="/ios/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/ios/icon.svg">
+  <link rel="icon" type="image/svg+xml" href="/ios/icon.svg">
+  <style>
+    :root {
+      --bg: #0B1120;
+      --bg-grad: radial-gradient(circle at 20% 0%, rgba(16,185,129,0.16), transparent 45%),
+                 radial-gradient(circle at 85% 10%, rgba(14,165,233,0.14), transparent 45%),
+                 linear-gradient(180deg, #0B1120 0%, #0F172A 100%);
+      --card: rgba(20, 29, 47, 0.86);
+      --card-solid: #141D2F;
+      --well: rgba(9, 14, 26, 0.72);
+      --border: rgba(148, 163, 184, 0.14);
+      --shadow: 0 18px 42px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255,255,255,0.06);
+      --text: #F8FAFC;
+      --text-2: #94A3B8;
+      --text-3: #64748B;
+      --jade: #10B981;
+      --jade-soft: rgba(16, 185, 129, 0.14);
+      --sky: #0EA5E9;
+      --sky-soft: rgba(14, 165, 233, 0.14);
+      --amber: #F59E0B;
+      --amber-soft: rgba(245, 158, 11, 0.16);
+      --coral: #F43F5E;
+      --coral-soft: rgba(244, 63, 94, 0.15);
+      --purple: #A855F7;
+      --purple-soft: rgba(168, 85, 247, 0.16);
+    }
+
+    [data-theme="light"] {
+      --bg: #EEF2F7;
+      --bg-grad: radial-gradient(circle at 15% 0%, rgba(16,185,129,0.12), transparent 45%),
+                 radial-gradient(circle at 90% 8%, rgba(14,165,233,0.12), transparent 45%),
+                 linear-gradient(180deg, #F4F7FB 0%, #E7EEF6 100%);
+      --card: rgba(255, 255, 255, 0.9);
+      --card-solid: #FFFFFF;
+      --well: #EDF2F7;
+      --border: rgba(15, 23, 42, 0.08);
+      --shadow: 0 12px 30px rgba(15, 23, 42, 0.09), inset 0 1px 0 rgba(255,255,255,0.9);
+      --text: #0F172A;
+      --text-2: #475569;
+      --text-3: #64748B;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", Tahoma, sans-serif;
+    }
+
+    html, body {
+      min-height: 100dvh;
+      background: var(--bg);
+      color: var(--text);
+      overflow-x: hidden;
+    }
+
+    body {
+      background: var(--bg-grad);
+      background-attachment: fixed;
+      display: flex;
+      justify-content: center;
+      padding: max(12px, env(safe-area-inset-top)) 14px max(22px, env(safe-area-inset-bottom));
+    }
+
+    .app {
+      width: 100%;
+      max-width: 440px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .hidden { display: none !important; }
+
+    /* Top bar */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 4px 2px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand-icon {
+      width: 38px;
+      height: 38px;
+      border-radius: 12px;
+      overflow: hidden;
+      flex-shrink: 0;
+      box-shadow: 0 6px 18px rgba(16,185,129,0.28);
+    }
+
+    .brand-title {
+      font-size: 15px;
+      font-weight: 800;
+      line-height: 1.2;
+    }
+
+    .brand-sub {
+      font-size: 11px;
+      color: var(--jade);
+      font-weight: 600;
+    }
+
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .icon-btn {
+      width: 36px;
+      height: 36px;
+      border-radius: 12px;
+      border: 1px solid var(--border);
+      background: var(--card);
+      color: var(--text-2);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      box-shadow: var(--shadow);
+      transition: transform 0.12s ease;
+    }
+
+    .icon-btn:active { transform: scale(0.94); }
+
+    /* Glass card */
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      padding: 16px;
+      box-shadow: var(--shadow);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+    }
+
+    /* PIN view */
+    .pin-wrap {
+      margin-top: 8vh;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .pin-logo {
+      width: 72px;
+      height: 72px;
+      margin: 0 auto 2px;
+      border-radius: 22px;
+      overflow: hidden;
+      box-shadow: 0 14px 36px rgba(16,185,129,0.3);
+    }
+
+    .pin-title {
+      font-size: 20px;
+      font-weight: 900;
+      letter-spacing: -0.2px;
+    }
+
+    .pin-desc {
+      font-size: 12.5px;
+      color: var(--text-2);
+      line-height: 1.6;
+    }
+
+    .pin-input {
+      width: 100%;
+      height: 54px;
+      border-radius: 16px;
+      border: 1.5px solid var(--border);
+      background: var(--well);
+      color: var(--text);
+      font-size: 22px;
+      font-weight: 800;
+      letter-spacing: 5px;
+      text-align: center;
+      direction: ltr;
+      outline: none;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .pin-input:focus {
+      border-color: var(--jade);
+      box-shadow: 0 0 0 4px var(--jade-soft);
+    }
+
+    .pin-preview {
+      min-height: 28px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      border-radius: 10px;
+      padding: 4px 10px;
+      color: var(--text-3);
+      background: var(--jade-soft);
+      font-weight: 700;
+    }
+
+    .pin-preview.error {
+      background: var(--coral-soft);
+      color: var(--coral);
+    }
+
+    .primary-btn {
+      width: 100%;
+      height: 50px;
+      border: none;
+      border-radius: 16px;
+      background: linear-gradient(135deg, #10B981, #0EA5E9);
+      color: #FFFFFF;
+      font-size: 14.5px;
+      font-weight: 800;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      box-shadow: 0 10px 24px rgba(16, 185, 129, 0.32);
+      transition: transform 0.12s ease, opacity 0.15s ease;
+    }
+
+    .primary-btn:active { transform: scale(0.97); }
+    .primary-btn:disabled { opacity: 0.55; cursor: default; }
+
+    /* Account summary card */
+    .acct-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .acct-name {
+      font-size: 15.5px;
+      font-weight: 800;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .badges {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .pill {
+      font-size: 10.5px;
+      font-weight: 800;
+      padding: 4px 9px;
+      border-radius: 999px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .pill-jade { background: var(--jade-soft); color: var(--jade); }
+    .pill-amber { background: var(--amber-soft); color: var(--amber); }
+    .pill-purple { background: var(--purple-soft); color: var(--purple); }
+    .pill-coral { background: var(--coral-soft); color: var(--coral); }
+    .pill-sky { background: var(--sky-soft); color: var(--sky); }
+
+    .stats-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+
+    .stat-box {
+      background: var(--well);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 10px 12px;
+    }
+
+    .stat-label {
+      font-size: 10.5px;
+      color: var(--text-2);
+      margin-bottom: 2px;
+    }
+
+    .stat-val {
+      font-size: 15px;
+      font-weight: 900;
+      color: var(--text);
+    }
+
+    .progress-track {
+      height: 7px;
+      border-radius: 999px;
+      background: var(--well);
+      border: 1px solid var(--border);
+      overflow: hidden;
+      margin-top: 10px;
+    }
+
+    .progress-fill {
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #10B981, #0EA5E9);
+      transition: width 0.35s ease;
+    }
+
+    /* Section header */
+    .sec-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 4px;
+    }
+
+    .sec-title {
+      font-size: 12.5px;
+      font-weight: 800;
+      color: var(--text-2);
+    }
+
+    .sec-meta {
+      font-size: 11px;
+      color: var(--jade);
+      font-weight: 700;
+    }
+
+    /* Client app cards */
+    .apps-list {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .app-card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 12px;
+      display: flex;
+      align-items: center;
+      gap: 11px;
+      box-shadow: var(--shadow);
+      cursor: pointer;
+      transition: transform 0.12s ease, border-color 0.15s ease;
+    }
+
+    .app-card:active { transform: scale(0.985); }
+    .app-card.pinned {
+      border-color: rgba(16, 185, 129, 0.55);
+      background: linear-gradient(135deg, rgba(16,185,129,0.12), var(--card));
+    }
+
+    .app-icon {
+      width: 48px;
+      height: 48px;
+      border-radius: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      font-weight: 900;
+      color: #fff;
+      box-shadow: 0 8px 18px rgba(0,0,0,0.25);
+    }
+
+    .app-info {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .app-name-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 2px;
+    }
+
+    .app-name {
+      font-size: 14.5px;
+      font-weight: 800;
+    }
+
+    .app-sub {
+      font-size: 11px;
+      color: var(--text-2);
+      line-height: 1.4;
+    }
+
+    .app-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .store-mini {
+      width: 34px;
+      height: 34px;
+      border-radius: 11px;
+      border: 1px solid var(--border);
+      background: var(--well);
+      color: var(--text-2);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      text-decoration: none;
+    }
+
+    .open-chip {
+      height: 34px;
+      padding: 0 12px;
+      border-radius: 11px;
+      border: none;
+      background: var(--jade-soft);
+      color: var(--jade);
+      font-size: 12px;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      cursor: pointer;
+    }
+
+    /* Install PWA banner */
+    .pwa-btn {
+      width: 100%;
+      border: 1px solid rgba(14, 165, 233, 0.35);
+      background: linear-gradient(135deg, rgba(14,165,233,0.14), rgba(16,185,129,0.1));
+      color: var(--text);
+      border-radius: 18px;
+      padding: 12px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      cursor: pointer;
+      box-shadow: var(--shadow);
+      text-align: right;
+    }
+
+    .pwa-btn-title {
+      font-size: 13px;
+      font-weight: 800;
+    }
+
+    .pwa-btn-sub {
+      font-size: 11px;
+      color: var(--text-2);
+      margin-top: 1px;
+    }
+
+    /* Manual copy link card */
+    .sub-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: var(--well);
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      padding: 8px 10px;
+    }
+
+    .sub-url {
+      flex: 1;
+      min-width: 0;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 11px;
+      color: var(--text-2);
+      direction: ltr;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .copy-btn {
+      border: none;
+      background: var(--sky-soft);
+      color: var(--sky);
+      font-size: 11.5px;
+      font-weight: 800;
+      padding: 7px 11px;
+      border-radius: 10px;
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .warn-box {
+      background: var(--coral-soft);
+      border: 1px solid rgba(244,63,94,0.3);
+      color: var(--coral);
+      font-size: 12px;
+      font-weight: 700;
+      border-radius: 14px;
+      padding: 11px 12px;
+      text-align: center;
+      line-height: 1.5;
+    }
+
+    /* Bottom sheet modal */
+    .sheet-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 23, 0.72);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      z-index: 100;
+      display: flex;
+      align-items: flex-end;
+      justify-content: center;
+      padding: 12px 12px max(18px, env(safe-area-inset-bottom));
+    }
+
+    .sheet {
+      width: 100%;
+      max-width: 440px;
+      background: var(--card-solid);
+      border: 1px solid var(--border);
+      border-radius: 26px;
+      padding: 18px;
+      box-shadow: 0 24px 60px rgba(0,0,0,0.55);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      text-align: center;
+    }
+
+    .sheet-title {
+      font-size: 16px;
+      font-weight: 900;
+    }
+
+    .sheet-desc {
+      font-size: 12.5px;
+      color: var(--text-2);
+      line-height: 1.6;
+    }
+
+    .step-item {
+      background: var(--well);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 11px 13px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      text-align: right;
+      font-size: 12.5px;
+      font-weight: 700;
+    }
+
+    .step-num {
+      width: 26px;
+      height: 26px;
+      border-radius: 9px;
+      background: var(--jade-soft);
+      color: var(--jade);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-weight: 900;
+      flex-shrink: 0;
+    }
+
+    .secondary-btn {
+      width: 100%;
+      height: 44px;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      background: var(--well);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: 800;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      text-decoration: none;
+    }
+
+    .toast {
+      position: fixed;
+      top: max(18px, env(safe-area-inset-top));
+      left: 50%;
+      transform: translateX(-50%);
+      background: #10B981;
+      color: #fff;
+      font-size: 12.5px;
+      font-weight: 800;
+      padding: 9px 16px;
+      border-radius: 999px;
+      box-shadow: 0 10px 26px rgba(16,185,129,0.4);
+      z-index: 200;
+      white-space: nowrap;
+    }
+
+    .bounce-arrow {
+      display: inline-block;
+      animation: bounce 1.1s infinite ease-in-out;
+      color: var(--sky);
+      font-size: 18px;
+    }
+
+    @keyframes bounce {
+      0%, 100% { transform: translateY(0); }
+      50% { transform: translateY(5px); }
+    }
+
+    .footer-note {
+      text-align: center;
+      font-size: 10.5px;
+      color: var(--text-3);
+      padding: 4px 0 2px;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <!-- TOP BAR -->
+    <div class="topbar">
+      <div class="brand">
+        <div class="brand-icon">
+          <img src="/ios/icon.svg" alt="AsanVPN" width="38" height="38" style="display:block">
+        </div>
+        <div>
+          <div class="brand-title">آسان وی‌پی‌ان</div>
+          <div class="brand-sub">نسخه هوشمند آیفون</div>
+        </div>
+      </div>
+      <div class="top-actions">
+        <button class="icon-btn" id="btn-theme" title="تغییر تم" aria-label="تغییر تم">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+        </button>
+        <button class="icon-btn hidden" id="btn-refresh" title="بروزرسانی" aria-label="بروزرسانی">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+        </button>
+        <button class="icon-btn hidden" id="btn-logout" title="خروج" aria-label="خروج">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- PIN LOGIN VIEW -->
+    <div id="view-login" class="card pin-wrap">
+      <div class="pin-logo">
+        <img src="/ios/icon.svg" alt="AsanVPN" width="72" height="72" style="display:block">
+      </div>
+      <div>
+        <div class="pin-title">ورود به حساب آیفون</div>
+        <div class="pin-desc">کد اختصاصی ۸ یا ۱۰ رقمی خود را وارد کنید تا لینک هوشمند شما به برنامه آیفون اضافه شود.</div>
+      </div>
+      <input
+        id="pin-input"
+        class="pin-input"
+        type="tel"
+        inputmode="numeric"
+        pattern="[0-9]*"
+        maxlength="10"
+        placeholder="• • • • • • • • • •"
+        autocomplete="one-time-code"
+      >
+      <div id="pin-preview" class="pin-preview">کد وارد شده: — (۰ رقم)</div>
+      <button id="btn-login" class="primary-btn">
+        <span>ورود و دریافت لینک هوشمند</span>
+      </button>
+    </div>
+
+    <!-- DASHBOARD VIEW -->
+    <div id="view-dash" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
+      <!-- Account Card -->
+      <div class="card">
+        <div class="acct-head">
+          <div class="acct-name" id="acct-name">—</div>
+          <div class="badges">
+            <span class="pill pill-sky" id="acct-tier">عادی</span>
+            <span class="pill pill-jade" id="acct-status">فعال</span>
+          </div>
+        </div>
+        <div class="stats-grid">
+          <div class="stat-box">
+            <div class="stat-label">حجم باقی‌مانده</div>
+            <div class="stat-val" id="acct-rem">—</div>
+          </div>
+          <div class="stat-box">
+            <div class="stat-label">اعتبار زمانی</div>
+            <div class="stat-val" id="acct-days">—</div>
+          </div>
+        </div>
+        <div class="progress-track">
+          <div class="progress-fill" id="acct-bar" style="width:100%"></div>
+        </div>
+      </div>
+
+      <div id="inactive-warn" class="warn-box hidden"></div>
+
+      <!-- Apps header -->
+      <div class="sec-head">
+        <div class="sec-title">اتصال خودکار با یک لمس</div>
+        <div class="sec-meta" id="node-count-badge">— سرور آماده</div>
+      </div>
+
+      <!-- 3 Smart Auto-Select Apps -->
+      <div class="apps-list" id="apps-list"></div>
+
+      <!-- Install PWA button (auto-hidden when already standalone) -->
+      <button class="pwa-btn hidden" id="btn-install-pwa">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <div style="width:36px;height:36px;border-radius:11px;background:var(--sky-soft);color:var(--sky);display:flex;align-items:center;justify-content:center;flex-shrink:0;">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><polyline points="8 11 12 15 16 11"/><path d="M5 20h14"/></svg>
+          </div>
+          <div>
+            <div class="pwa-btn-title">نصب وب‌اپ روی صفحه اصلی آیفون</div>
+            <div class="pwa-btn-sub">دسترسی سریع مثل اپلیکیشن اصلی (Add to Home Screen)</div>
+          </div>
+        </div>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--sky)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"/></svg>
+      </button>
+
+      <!-- Manual Subscription Link Card -->
+      <div class="card" style="padding:13px 14px;">
+        <div style="font-size:11.5px;font-weight:800;color:var(--text-2);margin-bottom:8px;">لینک ساب‌اسکریپشن یکپارچه (کپی دستی)</div>
+        <div class="sub-row">
+          <div class="sub-url" id="sub-url-text">—</div>
+          <button class="copy-btn" id="btn-copy-sub">کپی</button>
+        </div>
+        <div style="font-size:10.5px;color:var(--text-3);margin-top:7px;line-height:1.5;">
+          تمام سرورهای مجاز اشتراک شما داخل همین لینک هستند و هر ساعت به‌صورت خودکار بروزرسانی می‌شوند.
+        </div>
+      </div>
+
+      <div class="footer-note">asancloud.top • آسان وی‌پی‌ان</div>
+    </div>
+  </div>
+
+  <!-- FALLBACK SHEET: App not installed -->
+  <div id="sheet-fallback" class="sheet-backdrop hidden">
+    <div class="sheet">
+      <div class="sheet-title" id="fb-title">برنامه نصب نیست؟</div>
+      <div class="sheet-desc" id="fb-desc">اگر برنامه باز نشد، از دکمه زیر آن را رایگان از App Store نصب کنید و سپس دوباره برگردید و دکمه «باز کردن» را بزنید.</div>
+      <a id="fb-store-link" class="primary-btn" href="#" target="_blank" rel="noopener" style="text-decoration:none;">
+        دانلود رایگان از App Store
+      </a>
+      <button id="fb-copy-btn" class="secondary-btn">کپی لینک ساب‌اسکریپشن</button>
+      <button id="fb-close-btn" class="secondary-btn" style="background:transparent;color:var(--text-2);">بستن</button>
+    </div>
+  </div>
+
+  <!-- INSTALL PWA GUIDE SHEET -->
+  <div id="sheet-pwa" class="sheet-backdrop hidden">
+    <div class="sheet">
+      <div class="sheet-title">نصب آسان وی‌پی‌ان روی صفحه اصلی آیفون</div>
+      <div class="sheet-desc">سافاری اجازه نصب مستقیم بدون تأیید کاربر را نمی‌دهد؛ با ۲ لمس آیکون برنامه روی گوشی شما اضافه می‌شود:</div>
+      <div class="step-item">
+        <span class="step-num">۱</span>
+        <span>در نوار پایین Safari روی دکمه <b>اشتراک‌گذاری (Share ↑)</b> بزنید.</span>
+      </div>
+      <div class="step-item">
+        <span class="step-num">۲</span>
+        <span>گزینه <b>Add to Home Screen</b> (افزودن به صفحه اصلی) و سپس <b>Add</b> را انتخاب کنید.</span>
+      </div>
+      <div class="bounce-arrow">↓</div>
+      <button id="pwa-close-btn" class="primary-btn">متوجه شدم</button>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script>
+    (function () {
+      const STORAGE_PIN = 'asan_ios_pin';
+      const STORAGE_THEME = 'asan_ios_theme';
+      const STORAGE_LAST_APP = 'asan_ios_last_app';
+
+      // Live-verified Apple App Store IDs (checked via itunes.apple.com API)
+      const IOS_APPS = [
+        {
+          id: 'hiddify',
+          name: 'Hiddify',
+          badge: 'پیشنهادی',
+          badgeClass: 'pill-jade',
+          desc: 'انتخاب خودکار سریع‌ترین سرور • متن‌باز و بدون تبلیغات',
+          color: 'linear-gradient(135deg, #2563EB, #06B6D4)',
+          storeUrl: 'https://apps.apple.com/us/app/hiddify-proxy-vpn/id6596777532',
+          deepLink: (subUrl) => `hiddify://import/${encodeURIComponent(subUrl)}#AsanVPN`,
+          svg: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 10-12h-7l0-8z"/></svg>'
+        },
+        {
+          id: 'karing',
+          name: 'Karing',
+          badge: 'هوشمند',
+          badgeClass: 'pill-sky',
+          desc: 'تست خودکار پینگ و انتخاب بهترین لینک • سازگار با همه پنل‌ها',
+          color: 'linear-gradient(135deg, #7C3AED, #0EA5E9)',
+          storeUrl: 'https://apps.apple.com/us/app/karing/id6472431552',
+          deepLink: (subUrl) => `karing://install-config?url=${encodeURIComponent(subUrl)}&name=AsanVPN`,
+          svg: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>'
+        },
+        {
+          id: 'v2box',
+          name: 'V2Box',
+          badge: 'محبوب',
+          badgeClass: 'pill-amber',
+          desc: 'ساده، سبک و پایدار • پشتیبانی کامل از VLESS و VMess',
+          color: 'linear-gradient(135deg, #0F766E, #10B981)',
+          storeUrl: 'https://apps.apple.com/us/app/v2box-v2ray-client/id6446814690',
+          deepLink: (subUrl) => `v2box://install-sub?url=${encodeURIComponent(subUrl)}&name=AsanVPN`,
+          svg: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/><path d="M3 8l9 5 9-5"/><path d="M12 13v8"/></svg>'
+        }
+      ];
+
+      let currentPin = '';
+      let currentSubUrl = '';
+      let currentActive = true;
+      let toastTimer = null;
+
+      const $ = (id) => document.getElementById(id);
+
+      function showToast(msg) {
+        const el = $('toast');
+        el.textContent = msg;
+        el.classList.remove('hidden');
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => el.classList.add('hidden'), 2400);
+      }
+
+      function applyTheme(t) {
+        const theme = t === 'light' ? 'light' : 'dark';
+        document.documentElement.setAttribute('data-theme', theme);
+        $('meta-theme-color').setAttribute('content', theme === 'light' ? '#EEF2F7' : '#0B1120');
+        localStorage.setItem(STORAGE_THEME, theme);
+      }
+
+      applyTheme(localStorage.getItem(STORAGE_THEME) || 'dark');
+      $('btn-theme').addEventListener('click', () => {
+        const cur = document.documentElement.getAttribute('data-theme');
+        applyTheme(cur === 'dark' ? 'light' : 'dark');
+      });
+
+      function formatBytesGB(bytes) {
+        const gb = bytes / (1024 * 1024 * 1024);
+        return gb >= 100 ? `${gb.toFixed(0)} GB` : `${gb.toFixed(1)} GB`;
+      }
+
+      function toFaDigits(v) {
+        return String(v).replace(/\d/g, (d) => '۰۱۲۳۴۵۶۷۸۹'[d]);
+      }
+
+      function updatePinPreview(val) {
+        const clean = val.replace(/\D/g, '').slice(0, 10);
+        const pv = $('pin-preview');
+        pv.classList.remove('error');
+        if (!clean) {
+          pv.textContent = 'کد وارد شده: — (۰ رقم)';
+          return;
+        }
+        pv.textContent = `کد وارد شده: ${clean} (${toFaDigits(clean.length)} رقم)`;
+      }
+
+      $('pin-input').addEventListener('input', (e) => {
+        e.target.value = e.target.value.replace(/\D/g, '').slice(0, 10);
+        updatePinPreview(e.target.value);
+      });
+
+      $('pin-input').addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') doLogin($('pin-input').value);
+      });
+
+      $('btn-login').addEventListener('click', () => doLogin($('pin-input').value));
+
+      $('btn-refresh').addEventListener('click', () => {
+        if (currentPin) doLogin(currentPin, true);
+      });
+
+      $('btn-logout').addEventListener('click', () => {
+        localStorage.removeItem(STORAGE_PIN);
+        currentPin = '';
+        currentSubUrl = '';
+        $('pin-input').value = '';
+        updatePinPreview('');
+        $('view-dash').classList.add('hidden');
+        $('view-login').classList.remove('hidden');
+        $('btn-refresh').classList.add('hidden');
+        $('btn-logout').classList.add('hidden');
+      });
+
+      async function copyText(text) {
+        try {
+          await navigator.clipboard.writeText(text);
+          showToast('لینک کپی شد ✓');
+          return true;
+        } catch (_) {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          try {
+            document.execCommand('copy');
+            showToast('لینک کپی شد ✓');
+          } catch (__) {
+            showToast('لطفاً لینک را دستی کپی کنید');
+          }
+          document.body.removeChild(ta);
+          return false;
+        }
+      }
+
+      $('btn-copy-sub').addEventListener('click', () => {
+        if (currentSubUrl) copyText(currentSubUrl);
+      });
+
+      function launchApp(app) {
+        if (!currentSubUrl) return;
+        const url = app.deepLink(currentSubUrl);
+        let didHide = false;
+        const onHide = () => {
+          didHide = true;
+          localStorage.setItem(STORAGE_LAST_APP, app.id);
+          renderApps();
+          cleanup();
+        };
+        const cleanup = () => {
+          document.removeEventListener('visibilitychange', onVis);
+          window.removeEventListener('pagehide', onHide);
+        };
+        const onVis = () => {
+          if (document.hidden) onHide();
+        };
+        document.addEventListener('visibilitychange', onVis);
+        window.addEventListener('pagehide', onHide);
+
+        window.location.href = url;
+
+        setTimeout(() => {
+          cleanup();
+          if (!didHide && !document.hidden) {
+            $('fb-title').textContent = `باز کردن در ${app.name}`;
+            $('fb-desc').textContent = `اگر ${app.name} روی آیفون شما نصب است، گزینه Open را لمس کنید؛ در غیر این صورت می‌توانید آن را رایگان از App Store نصب کنید.`;
+            $('fb-store-link').href = app.storeUrl;
+            $('sheet-fallback').classList.remove('hidden');
+          }
+        }, 1600);
+      }
+
+      $('fb-copy-btn').addEventListener('click', () => {
+        if (currentSubUrl) copyText(currentSubUrl);
+      });
+      $('fb-close-btn').addEventListener('click', () => $('sheet-fallback').classList.add('hidden'));
+      $('sheet-fallback').addEventListener('click', (e) => {
+        if (e.target === $('sheet-fallback')) $('sheet-fallback').classList.add('hidden');
+      });
+
+      // Install Web App button (hidden when already opened from Home Screen)
+      const isStandalone = window.navigator.standalone === true ||
+        (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
+      if (!isStandalone) {
+        $('btn-install-pwa').classList.remove('hidden');
+      }
+      $('btn-install-pwa').addEventListener('click', () => $('sheet-pwa').classList.remove('hidden'));
+      $('pwa-close-btn').addEventListener('click', () => $('sheet-pwa').classList.add('hidden'));
+      $('sheet-pwa').addEventListener('click', (e) => {
+        if (e.target === $('sheet-pwa')) $('sheet-pwa').classList.add('hidden');
+      });
+
+      function renderApps() {
+        const lastId = localStorage.getItem(STORAGE_LAST_APP);
+        const ordered = [...IOS_APPS].sort((a, b) => (a.id === lastId ? -1 : b.id === lastId ? 1 : 0));
+        const list = $('apps-list');
+        list.innerHTML = '';
+        for (const app of ordered) {
+          const isLast = app.id === lastId;
+          const card = document.createElement('div');
+          card.className = 'app-card' + (isLast ? ' pinned' : '');
+          card.innerHTML = `
+            <div class="app-icon" style="background:${app.color}">${app.svg}</div>
+            <div class="app-info">
+              <div class="app-name-row">
+                <span class="app-name">${app.name}</span>
+                <span class="pill ${isLast ? 'pill-jade' : app.badgeClass}">${isLast ? 'آخرین برنامه' : app.badge}</span>
+              </div>
+              <div class="app-sub">${app.desc}</div>
+            </div>
+            <div class="app-actions">
+              <a class="store-mini" href="${app.storeUrl}" target="_blank" rel="noopener" title="App Store" aria-label="دانلود ${app.name}">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><polyline points="7 10 12 15 17 10"/><path d="M5 20h14"/></svg>
+              </a>
+              <button class="open-chip" type="button">اتصال</button>
+            </div>
+          `;
+          const storeEl = card.querySelector('.store-mini');
+          storeEl.addEventListener('click', (e) => e.stopPropagation());
+          card.addEventListener('click', () => {
+            if (!currentActive) {
+              showToast('اشتراک شما فعال نیست');
+              return;
+            }
+            launchApp(app);
+          });
+          list.appendChild(card);
+        }
+      }
+
+      async function doLogin(rawPin, isRefresh = false) {
+        const pin = String(rawPin || '').replace(/\D/g, '');
+        const pv = $('pin-preview');
+        const btn = $('btn-login');
+        if (pin.length !== 8 && pin.length !== 10) {
+          pv.classList.add('error');
+          pv.textContent = 'کد اشتراک باید ۸ یا ۱۰ رقم عددی باشد.';
+          return;
+        }
+        if (!isRefresh) {
+          btn.disabled = true;
+          btn.textContent = 'در حال بررسی...';
+        }
+        try {
+          const resp = await fetch('/api/v1/ios/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ pin })
+          });
+          const data = await resp.json();
+          if (!resp.ok || data.status !== 'success') {
+            pv.classList.add('error');
+            pv.textContent = data.message_fa || 'کد اشتراک نامعتبر است.';
+            if (isRefresh) showToast(data.message_fa || 'خطا در بروزرسانی');
+            return;
+          }
+          currentPin = pin;
+          currentSubUrl = data.sub_url || '';
+          const info = data.user_info || {};
+          currentActive = Boolean(info.active);
+          localStorage.setItem(STORAGE_PIN, pin);
+
+          // Render account card
+          $('acct-name').textContent = info.name || 'کاربر گرامی';
+          const tierEl = $('acct-tier');
+          if (info.tier === 'vip') {
+            tierEl.textContent = 'VIP';
+            tierEl.className = 'pill pill-amber';
+          } else if (info.tier === 'unlimited') {
+            tierEl.textContent = 'نامحدود';
+            tierEl.className = 'pill pill-purple';
+          } else {
+            tierEl.textContent = 'عادی';
+            tierEl.className = 'pill pill-sky';
+          }
+
+          const statusEl = $('acct-status');
+          const warnEl = $('inactive-warn');
+          if (info.active) {
+            statusEl.textContent = 'فعال';
+            statusEl.className = 'pill pill-jade';
+            warnEl.classList.add('hidden');
+          } else {
+            statusEl.textContent = info.expired ? 'منقضی' : (info.exhausted ? 'اتمام حجم' : 'غیرفعال');
+            statusEl.className = 'pill pill-coral';
+            warnEl.textContent = info.expired
+              ? 'اعتبار زمانی اشتراک شما به پایان رسیده است. لطفاً از ربات تلگرام تمدید کنید.'
+              : (info.exhausted
+                ? 'حجم اشتراک شما تمام شده است. لطفاً از ربات تلگرام شارژ کنید.'
+                : 'اشتراک شما در حال حاضر غیرفعال است.');
+            warnEl.classList.remove('hidden');
+          }
+
+          const isUnlim = info.traffic_remaining_bytes === -1 || info.traffic_total_bytes === 0;
+          $('acct-rem').textContent = isUnlim ? '∞ نامحدود' : formatBytesGB(info.traffic_remaining_bytes);
+          $('acct-days').textContent = typeof info.days_left === 'number'
+            ? `${toFaDigits(info.days_left)} روز`
+            : String(info.days_left || 'نامحدود');
+
+          const pct = isUnlim
+            ? 100
+            : (info.traffic_total_bytes > 0
+              ? Math.max(0, Math.min(100, Math.round((info.traffic_remaining_bytes / info.traffic_total_bytes) * 100)))
+              : 0);
+          $('acct-bar').style.width = `${pct}%`;
+
+          $('node-count-badge').textContent = info.active
+            ? `${toFaDigits(info.node_count || 0)} سرور آماده`
+            : 'غیرفعال';
+          $('sub-url-text').textContent = currentSubUrl;
+
+          renderApps();
+          $('view-login').classList.add('hidden');
+          $('view-dash').classList.remove('hidden');
+          $('btn-refresh').classList.remove('hidden');
+          $('btn-logout').classList.remove('hidden');
+          if (isRefresh) showToast('اطلاعات بروزرسانی شد ✓');
+        } catch (err) {
+          pv.classList.add('error');
+          pv.textContent = 'خطا در اتصال به سرور. لطفاً دوباره تلاش کنید.';
+        } finally {
+          btn.disabled = false;
+          btn.textContent = 'ورود و دریافت لینک هوشمند';
+        }
+      }
+
+      // 1-tap auto-login from Telegram (?pin=...) then immediately strip PIN from URL bar
+      const params = new URLSearchParams(window.location.search);
+      const urlPin = (params.get('pin') || '').replace(/\D/g, '');
+      if (urlPin) {
+        try {
+          window.history.replaceState({}, document.title, '/ios');
+        } catch (_) {}
+        $('pin-input').value = urlPin;
+        updatePinPreview(urlPin);
+        doLogin(urlPin);
+      } else {
+        const savedPin = (localStorage.getItem(STORAGE_PIN) || '').replace(/\D/g, '');
+        if (savedPin.length === 8 || savedPin.length === 10) {
+          $('pin-input').value = savedPin;
+          updatePinPreview(savedPin);
+          doLogin(savedPin);
+        }
+      }
+    })();
+  </script>
+</body>
+</html>
