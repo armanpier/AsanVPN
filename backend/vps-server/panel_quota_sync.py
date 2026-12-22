@@ -236,7 +236,9 @@ def reconcile_user_quota_state(
         if finite_panels:
             ref_pid, ref_st = min(finite_panels, key=lambda kv: (kv[1]["rem"], -kv[1]["used"]))
             target_rem = ref_st["rem"]
-            ref_total = ref_st["limit"]
+            # Preserve the canonical total quota bought by the user (e.g. 20 GiB) instead of shrinking
+            # traffic_total_bytes to a single panel's smaller remaining-adjusted limit.
+            ref_total = max(db_total, ref_st["limit"], target_rem) if db_total > 0 else ref_st["limit"]
         elif db_total > 0:
             target_rem = max(0, db_rem)
             ref_total = db_total

@@ -5846,7 +5846,7 @@ class RequestHandler(BaseHTTPRequestHandler):
                 if user_record.get("traffic_total_bytes", 0) > 0 and int(user_record.get("traffic_remaining_bytes", 0) or 0) == 0:
                     user_record["active"] = False
                     user_record["disabled_reason"] = user_record.get("disabled_reason") or "quota_exhausted"
-                user_record["panel_usage_snapshots"] = {}
+                # Only reset panel_usage_snapshots when traffic_gb or unlimited tier actually changed (lines above).
 
                 # Synchronize user across assigned panels (Option 1: create remote accounts ONLY on brand-new user creation)
                 try:
