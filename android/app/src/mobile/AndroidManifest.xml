@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application>
+        <!-- Small Home Screen Widget (Power On/Off + Connection Status) - Mobile Only -->
+        <receiver
+            android:name=".widget.AsanVpnSmallWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_small_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.asanvpn.app.widget.ACTION_TOGGLE_VPN" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/asan_vpn_widget_small_info" />
+        </receiver>
+
+        <!-- Big Home Screen Widget (Power On/Off + Status + Live Speed & Traffic) - Mobile Only -->
+        <receiver
+            android:name=".widget.AsanVpnBigWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_big_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.asanvpn.app.widget.ACTION_TOGGLE_VPN" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/asan_vpn_widget_big_info" />
+        </receiver>
+    </application>
+
+</manifest>

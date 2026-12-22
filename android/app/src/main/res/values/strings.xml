@@ -33,4 +33,8 @@
     <!-- Notifications -->
     <string name="notification_title">آسان وی‌پی‌ان فعال است</string>
     <string name="notification_content">اینترنت گوشی شما محافظت شده و امن است</string>
+
+    <!-- Mobile Home Screen Widgets -->
+    <string name="widget_small_label">آسان وی‌پی‌ان (کوچک)</string>
+    <string name="widget_big_label">آسان وی‌پی‌ان (کامل + سرعت)</string>
 </resources>

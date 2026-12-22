@@ -227,8 +227,8 @@ fun ConnectScreen(
         val screenHeight = maxHeight
         val screenWidth = maxWidth
         val isLandscapeTv = isTv || (screenWidth > screenHeight + 80.dp)
-        val isSmallScreen = !isLandscapeTv && (screenHeight < 680.dp || screenWidth <= 365.dp)
-        val isMediumScreen = !isLandscapeTv && screenHeight < 780.dp
+        val isSmallScreen = !isLandscapeTv && (screenHeight < 700.dp || screenWidth <= 365.dp)
+        val isMediumScreen = !isLandscapeTv && screenHeight < 800.dp
 
         LaunchedEffect(isLandscapeTv) {
             if (isLandscapeTv) {
@@ -237,23 +237,24 @@ fun ConnectScreen(
             }
         }
 
-        // Responsive dimensions tuned specifically for small 16:9 phones, TV, & large screens:
+        // Responsive dimensions so the entire connect screen fits without scrolling on all phones:
         val orbTotalSize = when {
             isLandscapeTv -> 184.dp
-            isSmallScreen -> 126.dp
-            isMediumScreen -> 160.dp
-            else -> 190.dp
+            screenHeight < 610.dp -> 112.dp
+            isSmallScreen -> 132.dp
+            isMediumScreen -> 158.dp
+            else -> 180.dp
         }
         val auraSize = orbTotalSize + 4.dp
         val torusSize = orbTotalSize - 12.dp
-        val haloSize = torusSize - 20.dp
-        val capSize = haloSize - 20.dp
+        val haloSize = torusSize - 18.dp
+        val capSize = haloSize - 18.dp
         val powerIconSize = (capSize * 0.40f)
 
-        val headerBtnSize = if (isSmallScreen) 32.dp else if (isMediumScreen) 36.dp else 40.dp
-        val headerIconSize = if (isSmallScreen) 15.dp else if (isMediumScreen) 17.dp else 19.dp
-        val sectionSpacing = if (isSmallScreen) 4.dp else if (isMediumScreen) 6.dp else 8.dp
-        val orbVerticalSpacing = if (isSmallScreen) 5.dp else if (isMediumScreen) 8.dp else 12.dp
+        val headerBtnSize = if (isSmallScreen) 32.dp else if (isMediumScreen) 35.dp else 38.dp
+        val headerIconSize = if (isSmallScreen) 15.dp else if (isMediumScreen) 17.dp else 18.dp
+        val sectionSpacing = if (isSmallScreen) 4.dp else if (isMediumScreen) 5.dp else 7.dp
+        val orbVerticalSpacing = if (isSmallScreen) 4.dp else if (isMediumScreen) 6.dp else 10.dp
 
         @Composable
         fun HeaderAndAccountSection() {
@@ -713,312 +714,258 @@ fun ConnectScreen(
 
                 Spacer(modifier = Modifier.height(sectionSpacing))
 
-                // ==================== 3. SERVER SELECTOR CARD WITH AUTO SWITCH ====================
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .luxuryCushion(shape = RoundedCornerShape(16.dp), elevation = 3.dp)
-                        .tvClickable(shape = RoundedCornerShape(16.dp), glowColor = colors.skyBlue) { showServerSelectDialog = true }
-                        .padding(horizontal = if (isSmallScreen) 10.dp else 12.dp, vertical = if (isSmallScreen) 6.dp else 8.dp)
+                // ==================== 3. COMPACT SERVER SELECTOR + INLINE MODE PILLS (NO HEAVY CARDS) ====================
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(if (isSmallScreen) 4.dp else 6.dp)
                 ) {
-                    Column(modifier = Modifier.fillMaxWidth()) {
+                    // Compact Server Selector Row
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .luxuryCushion(shape = RoundedCornerShape(14.dp), elevation = 3.dp)
+                            .tvClickable(shape = RoundedCornerShape(14.dp), glowColor = colors.skyBlue) { showServerSelectDialog = true }
+                            .padding(horizontal = if (isSmallScreen) 8.dp else 10.dp, vertical = if (isSmallScreen) 6.dp else 7.dp)
+                    ) {
+                        val speedToShow = currentServerSpeed ?: availableNodes.firstOrNull {
+                            it.remark.trim().equals(serverRemark.trim(), ignoreCase = true) ||
+                            (serverRemark.isNotBlank() && (it.remark.contains(serverRemark) || serverRemark.contains(it.remark)))
+                        }?.let {
+                            it.downloadSpeedMBs ?: com.asanvpn.app.data.NodeMetricsCache.getSpeed(it)
+                        }
+                        val activeTier = remember(uiVisibleNodes) {
+                            com.asanvpn.app.util.PriorityManager.resolveActivePriorityTier(uiVisibleNodes)
+                        }
+                        val activeNodes = remember(uiVisibleNodes, activeTier) {
+                            uiVisibleNodes.filter { (it.panelPriority ?: 1) == activeTier }
+                        }
+                        val displayCount = activeNodes.size.coerceAtLeast(1)
+                        val isPingValid = serverPing > 0
+                        val isPingTimeout = serverPing < 0
+                        val dotColor = when {
+                            isPingTimeout -> colors.coralRed
+                            isConnected && isPingValid -> colors.jadeGreen
+                            isPingValid -> colors.skyBlue
+                            else -> colors.textMuted
+                        }
+                        val pingText = when {
+                            isPingTimeout -> "تایم‌اوت"
+                            isPingValid -> "$serverPing ms"
+                            else -> "-- ms"
+                        }
+                        val pingTextColor = when {
+                            isPingTimeout -> colors.coralRed
+                            isConnected && isPingValid -> colors.jadeGreen
+                            isPingValid -> colors.textPrimary
+                            else -> colors.textSecondary
+                        }
+
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            val speedToShow = currentServerSpeed ?: availableNodes.firstOrNull {
-                                it.remark.trim().equals(serverRemark.trim(), ignoreCase = true) ||
-                                (serverRemark.isNotBlank() && (it.remark.contains(serverRemark) || serverRemark.contains(it.remark)))
-                            }?.let {
-                                it.downloadSpeedMBs ?: com.asanvpn.app.data.NodeMetricsCache.getSpeed(it)
-                            }
-
+                            // Left: Expand icon + inline ping/speed chips
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                             ) {
-                                Box(
+                                Icon(
+                                    imageVector = Icons.Default.ExpandMore,
+                                    contentDescription = "لیست سرورها",
+                                    tint = colors.textSecondary,
+                                    modifier = Modifier.size(if (isSmallScreen) 15.dp else 18.dp)
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
                                     modifier = Modifier
-                                        .size(if (isSmallScreen) 24.dp else 28.dp)
-                                        .luxuryWell(shape = CircleShape),
-                                    contentAlignment = Alignment.Center
+                                        .luxuryWell(shape = RoundedCornerShape(8.dp))
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Default.ExpandMore,
-                                        contentDescription = "لیست سرورها",
-                                        tint = colors.textSecondary,
-                                        modifier = Modifier.size(if (isSmallScreen) 14.dp else 17.dp)
-                                    )
-                                }
-
-                                Column(
-                                    verticalArrangement = Arrangement.spacedBy(3.dp),
-                                    horizontalAlignment = Alignment.Start
-                                ) {
-                                    val isPingValid = serverPing > 0
-                                    val isPingTimeout = serverPing < 0
-
                                     Box(
                                         modifier = Modifier
-                                            .luxuryWell(shape = RoundedCornerShape(10.dp))
-                                            .padding(horizontal = if (isSmallScreen) 6.dp else 8.dp, vertical = if (isSmallScreen) 2.5.dp else 3.5.dp)
+                                            .size(5.dp)
+                                            .clip(CircleShape)
+                                            .background(dotColor)
+                                    )
+                                    Text(
+                                        text = pingText,
+                                        fontSize = if (isSmallScreen) 9.5.sp else 10.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = pingTextColor,
+                                        maxLines = 1
+                                    )
+                                }
+                                if (speedToShow != null && speedToShow > 0.0) {
+                                    val roundedSpeed = (speedToShow * 10).toInt() / 10.0
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(1.dp),
+                                        modifier = Modifier
+                                            .luxuryWell(shape = RoundedCornerShape(8.dp))
+                                            .padding(horizontal = 5.dp, vertical = 2.dp)
                                     ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                                        ) {
-                                            val dotColor = when {
-                                                isPingTimeout -> colors.coralRed
-                                                isConnected && isPingValid -> colors.jadeGreen
-                                                isPingValid -> colors.skyBlue
-                                                else -> colors.textMuted
-                                            }
-                                            val textValue = when {
-                                                isPingTimeout -> "تایم‌اوت"
-                                                isPingValid -> "$serverPing ms"
-                                                else -> "-- ms"
-                                            }
-                                            val textColor = when {
-                                                isPingTimeout -> colors.coralRed
-                                                isConnected && isPingValid -> colors.jadeGreen
-                                                isPingValid -> colors.textPrimary
-                                                else -> colors.textSecondary
-                                            }
-
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(6.dp)
-                                                    .clip(CircleShape)
-                                                    .background(dotColor)
-                                            )
-                                            Text(
-                                                text = textValue,
-                                                fontSize = if (isSmallScreen) 10.5.sp else 11.sp,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                color = textColor
-                                            )
-                                        }
-                                    }
-
-                                    if (speedToShow != null && speedToShow > 0.0) {
-                                        val roundedSpeed = (speedToShow * 10).toInt() / 10.0
-                                        Box(
-                                            modifier = Modifier
-                                                .luxuryWell(shape = RoundedCornerShape(10.dp))
-                                                .padding(horizontal = if (isSmallScreen) 5.dp else 7.dp, vertical = if (isSmallScreen) 2.dp else 3.dp)
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(2.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.Bolt,
-                                                    contentDescription = null,
-                                                    tint = Color(0xFFFFB300),
-                                                    modifier = Modifier.size(11.dp)
-                                                )
-                                                Text(
-                                                    text = "$roundedSpeed MB/s",
-                                                    fontSize = if (isSmallScreen) 9.5.sp else 10.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = Color(0xFFFFB300)
-                                                )
-                                            }
-                                        }
+                                        Icon(
+                                            imageVector = Icons.Default.Bolt,
+                                            contentDescription = null,
+                                            tint = Color(0xFFFFB300),
+                                            modifier = Modifier.size(10.dp)
+                                        )
+                                        Text(
+                                            text = "$roundedSpeed MB/s",
+                                            fontSize = if (isSmallScreen) 9.sp else 9.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color(0xFFFFB300),
+                                            maxLines = 1
+                                        )
                                     }
                                 }
                             }
 
+                            // Right: Server remark + tiny server count caption
                             Column(
                                 horizontalAlignment = Alignment.End,
-                                modifier = Modifier.weight(1f).padding(start = 12.dp)
+                                modifier = Modifier.weight(1f).padding(start = 8.dp)
                             ) {
                                 Text(
                                     text = serverRemark,
-                                    fontSize = if (isSmallScreen) 11.5.sp else 13.sp,
+                                    fontSize = if (isSmallScreen) 11.sp else 12.5.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = colors.textPrimary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     textAlign = TextAlign.Right
                                 )
-                                Spacer(modifier = Modifier.height(3.dp))
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                androidx.compose.runtime.CompositionLocalProvider(
+                                    androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Rtl
                                 ) {
                                     Text(
-                                        text = when {
-                                            isAutoServerMode && isEconomyMode -> "هوشمند • اقتصادی (eco)"
-                                            isAutoServerMode -> "انتخاب هوشمند فعال"
-                                            else -> "انتخاب دستی"
-                                        },
-                                        fontSize = if (isSmallScreen) 9.sp else 10.sp,
+                                        text = "${when {
+                                            isAutoServerMode && isEconomyMode -> "هوشمند اکو"
+                                            isAutoServerMode -> "هوشمند"
+                                            else -> "دستی"
+                                        }} • $displayCount سرور",
+                                        fontSize = if (isSmallScreen) 8.5.sp else 9.5.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = when {
                                             isAutoServerMode && isEconomyMode -> Color(0xFF0284C7)
                                             isAutoServerMode -> colors.jadeGreen
                                             else -> colors.amberWarning
-                                        }
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(6.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                when {
-                                                    isAutoServerMode && isEconomyMode -> Color(0xFF0EA5E9)
-                                                    isAutoServerMode -> colors.jadeGreen
-                                                    else -> colors.amberWarning
-                                                }
-                                            )
+                                        },
+                                        maxLines = 1
                                     )
                                 }
                             }
                         }
+                    }
 
-                        Spacer(modifier = Modifier.height(if (isSmallScreen) 3.dp else 6.dp))
-
+                    // Sleek Card-less Single Row: Auto / Eco / App-Filter pills
+                    val isEcoActive = isEconomyMode && isAutoServerMode
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        // Auto / Manual compact chip (no bloated Switch 48dp touch height)
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    if (isAutoServerMode) colors.jadeGreen.copy(alpha = 0.14f)
+                                    else colors.textMuted.copy(alpha = 0.12f)
+                                )
+                                .border(
+                                    width = 0.8.dp,
+                                    color = if (isAutoServerMode) colors.jadeGreen.copy(alpha = 0.55f)
+                                    else colors.textMuted.copy(alpha = 0.25f),
+                                    shape = RoundedCornerShape(50)
+                                )
+                                .tvClickable(shape = RoundedCornerShape(50), glowColor = colors.jadeGreen) {
+                                    onToggleAutoServerMode(!isAutoServerMode)
+                                }
+                                .padding(horizontal = if (isSmallScreen) 9.dp else 11.dp, vertical = if (isSmallScreen) 4.dp else 5.dp)
                         ) {
-                            Column(
-                                verticalArrangement = Arrangement.spacedBy(if (isSmallScreen) 3.dp else 5.dp),
-                                horizontalAlignment = Alignment.Start
+                            Box(
+                                modifier = Modifier
+                                    .size(if (isSmallScreen) 7.dp else 8.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isAutoServerMode) colors.jadeGreen else colors.textMuted)
+                            )
+                            Text(
+                                text = if (isAutoServerMode) "خودکار" else "دستی",
+                                fontSize = if (isSmallScreen) 10.sp else 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isAutoServerMode) colors.jadeGreen else colors.textSecondary,
+                                maxLines = 1
+                            )
+                        }
+
+                        // Eco compact chip
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    if (isEcoActive) Color(0xFF0EA5E9).copy(alpha = 0.15f)
+                                    else colors.textMuted.copy(alpha = 0.12f)
+                                )
+                                .border(
+                                    width = 0.8.dp,
+                                    color = if (isEcoActive) Color(0xFF0EA5E9).copy(alpha = 0.6f)
+                                    else colors.textMuted.copy(alpha = 0.25f),
+                                    shape = RoundedCornerShape(50)
+                                )
+                                .tvClickable(shape = RoundedCornerShape(50), glowColor = Color(0xFF0EA5E9)) {
+                                    onToggleEconomyMode(!isEcoActive)
+                                }
+                                .padding(horizontal = if (isSmallScreen) 9.dp else 11.dp, vertical = if (isSmallScreen) 4.dp else 5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(if (isSmallScreen) 7.dp else 8.dp)
+                                    .clip(CircleShape)
+                                    .background(if (isEcoActive) Color(0xFF0EA5E9) else colors.textMuted)
+                            )
+                            androidx.compose.runtime.CompositionLocalProvider(
+                                androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Rtl
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(if (isSmallScreen) 4.dp else 6.dp),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(
-                                            if (isAutoServerMode) colors.jadeGreen.copy(alpha = 0.12f)
-                                            else colors.textMuted.copy(alpha = 0.1f)
-                                        )
-                                        .tvClickable(shape = RoundedCornerShape(10.dp), glowColor = colors.jadeGreen) {
-                                            onToggleAutoServerMode(!isAutoServerMode)
-                                        }
-                                        .padding(horizontal = if (isSmallScreen) 6.dp else 8.dp, vertical = if (isSmallScreen) 2.dp else 4.dp)
-                                ) {
-                                    Switch(
-                                        checked = isAutoServerMode,
-                                        onCheckedChange = { onToggleAutoServerMode(it) },
-                                        modifier = Modifier
-                                            .scale(if (isSmallScreen) 0.58f else 0.70f)
-                                            .focusProperties { canFocus = false },
-                                        colors = SwitchDefaults.colors(
-                                            checkedThumbColor = Color.White,
-                                            checkedTrackColor = colors.jadeGreen,
-                                            uncheckedThumbColor = Color.White,
-                                            uncheckedTrackColor = colors.textMuted.copy(alpha = 0.4f)
-                                        )
-                                    )
-                                    Text(
-                                        text = if (isAutoServerMode) "حالت خودکار" else "حالت دستی",
-                                        fontSize = if (isSmallScreen) 9.sp else 10.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isAutoServerMode) colors.jadeGreen else colors.textSecondary
-                                    )
-                                }
-
-                                val isEcoActive = isEconomyMode && isAutoServerMode
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(if (isSmallScreen) 4.dp else 6.dp),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(
-                                            if (isEcoActive) Color(0xFF0EA5E9).copy(alpha = 0.14f)
-                                            else colors.textMuted.copy(alpha = 0.1f)
-                                        )
-                                        .border(
-                                            width = if (isEcoActive) 0.8.dp else 0.dp,
-                                            color = if (isEcoActive) Color(0xFF0EA5E9).copy(alpha = 0.5f) else Color.Transparent,
-                                            shape = RoundedCornerShape(10.dp)
-                                        )
-                                        .tvClickable(shape = RoundedCornerShape(10.dp), glowColor = Color(0xFF0EA5E9)) {
-                                            onToggleEconomyMode(!isEcoActive)
-                                        }
-                                        .padding(horizontal = if (isSmallScreen) 6.dp else 8.dp, vertical = if (isSmallScreen) 2.dp else 4.dp)
-                                ) {
-                                    Switch(
-                                        checked = isEcoActive,
-                                        onCheckedChange = { onToggleEconomyMode(it) },
-                                        modifier = Modifier
-                                            .scale(if (isSmallScreen) 0.58f else 0.70f)
-                                            .focusProperties { canFocus = false },
-                                        colors = SwitchDefaults.colors(
-                                            checkedThumbColor = Color.White,
-                                            checkedTrackColor = Color(0xFF0EA5E9),
-                                            uncheckedThumbColor = Color.White,
-                                            uncheckedTrackColor = colors.textMuted.copy(alpha = 0.4f)
-                                        )
-                                    )
-                                    Text(
-                                        text = "حالت اقتصادی (eco)",
-                                        fontSize = if (isSmallScreen) 9.sp else 10.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (isEcoActive) Color(0xFF0284C7) else colors.textSecondary
-                                    )
-                                }
+                                Text(
+                                    text = "اقتصادی (eco)",
+                                    fontSize = if (isSmallScreen) 10.sp else 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isEcoActive) Color(0xFF0284C7) else colors.textSecondary,
+                                    maxLines = 1
+                                )
                             }
+                        }
 
-                            if (isAppFilterEnabled && appFilterWhitelist.isNotEmpty()) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(3.dp),
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(colors.jadeGreen.copy(alpha = 0.15f))
-                                        .border(0.5.dp, colors.jadeGreen.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
-                                        .tvClickable(shape = RoundedCornerShape(8.dp), glowColor = colors.jadeGreen) { showAppFilterDialog = true }
-                                        .padding(horizontal = if (isSmallScreen) 5.dp else 7.dp, vertical = if (isSmallScreen) 3.dp else 4.dp)
-                                ) {
-                                    Text(
-                                        text = "${appFilterWhitelist.size} برنامه",
-                                        fontSize = if (isSmallScreen) 9.sp else 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = colors.jadeGreen
-                                    )
-                                    Icon(
-                                        imageVector = Icons.Default.Apps,
-                                        contentDescription = "برنامه‌های مجاز",
-                                        tint = colors.jadeGreen,
-                                        modifier = Modifier.size(if (isSmallScreen) 11.dp else 13.dp)
-                                    )
-                                }
-                            }
-
+                        if (isAppFilterEnabled && appFilterWhitelist.isNotEmpty()) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(3.dp),
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(if (colors.isDark) Color(0x22FFFFFF) else Color(0x12000000))
-                                    .tvClickable(shape = RoundedCornerShape(8.dp), glowColor = colors.skyBlue) { showServerSelectDialog = true }
-                                    .padding(horizontal = if (isSmallScreen) 6.dp else 8.dp, vertical = if (isSmallScreen) 3.dp else 4.dp)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(colors.jadeGreen.copy(alpha = 0.12f))
+                                    .border(0.8.dp, colors.jadeGreen.copy(alpha = 0.45f), RoundedCornerShape(50))
+                                    .tvClickable(shape = RoundedCornerShape(50), glowColor = colors.jadeGreen) { showAppFilterDialog = true }
+                                    .padding(horizontal = 8.dp, vertical = if (isSmallScreen) 4.dp else 5.dp)
                             ) {
-                                val activeTier = remember(uiVisibleNodes) {
-                                    com.asanvpn.app.util.PriorityManager.resolveActivePriorityTier(uiVisibleNodes)
-                                }
-                                val activeNodes = remember(uiVisibleNodes, activeTier) {
-                                    uiVisibleNodes.filter { (it.panelPriority ?: 1) == activeTier }
-                                }
-                                val displayCount = activeNodes.size
                                 Text(
-                                    text = "${displayCount.coerceAtLeast(1)} سرور",
-                                    fontSize = if (isSmallScreen) 9.sp else 10.sp,
+                                    text = "${appFilterWhitelist.size} برنامه",
+                                    fontSize = if (isSmallScreen) 9.5.sp else 10.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = colors.textSecondary
+                                    color = colors.jadeGreen,
+                                    maxLines = 1
                                 )
                                 Icon(
-                                    imageVector = Icons.Default.SwapVert,
-                                    contentDescription = "تغییر سرور",
-                                    tint = colors.textSecondary,
-                                    modifier = Modifier.size(if (isSmallScreen) 12.dp else 14.dp)
+                                    imageVector = Icons.Default.Apps,
+                                    contentDescription = "برنامه‌های مجاز",
+                                    tint = colors.jadeGreen,
+                                    modifier = Modifier.size(11.dp)
                                 )
                             }
                         }
@@ -1757,17 +1704,27 @@ fun ConnectScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = if (isSmallScreen) 10.dp else 14.dp, vertical = if (isSmallScreen) 4.dp else 8.dp)
-                    .verticalScroll(rememberScrollState()),
-                horizontalAlignment = Alignment.CenterHorizontally
+                    .padding(horizontal = if (isSmallScreen) 10.dp else 14.dp, vertical = if (isSmallScreen) 4.dp else 8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
                 HeaderAndAccountSection()
-                Spacer(modifier = Modifier.height(orbVerticalSpacing))
-                OrbAndTrafficSection()
-                Spacer(modifier = Modifier.height(if (isSmallScreen) 4.dp else 8.dp))
-                StatusBadgesSection()
-                Spacer(modifier = Modifier.height(if (isSmallScreen) 4.dp else 6.dp))
-                BottomActionsSection()
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    OrbAndTrafficSection()
+                }
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(if (isSmallScreen) 4.dp else 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    StatusBadgesSection()
+                    BottomActionsSection()
+                }
             }
         }
     }

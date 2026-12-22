@@ -91,6 +91,7 @@ fun PinScreen(
 
     val isTv = rememberIsTv()
     val firstKeyFocusRequester = remember { FocusRequester() }
+    val clearFocusRequester = remember { FocusRequester() }
     val confirmFocusRequester = remember { FocusRequester() }
     val colors = LuxuryTheme.colors
 
@@ -303,11 +304,18 @@ fun PinScreen(
             }
     ) {
         val isLandscapeTv = isTv || (maxWidth > maxHeight + 80.dp)
+        val isCompactPhone = !isLandscapeTv && (maxHeight < 710.dp || maxWidth <= 365.dp)
+        val isTinyPhone = !isLandscapeTv && (maxHeight < 610.dp)
         LaunchedEffect(isTv, isLandscapeTv) {
-            if (isTv || isLandscapeTv) {
+            if (isTv) {
                 delay(150L)
                 try {
-                    if (isTv) focusRequester.requestFocus() else firstKeyFocusRequester.requestFocus()
+                    clearFocusRequester.requestFocus()
+                } catch (_: Exception) {}
+            } else if (isLandscapeTv) {
+                delay(150L)
+                try {
+                    firstKeyFocusRequester.requestFocus()
                 } catch (_: Exception) {}
             }
         }
@@ -459,45 +467,46 @@ fun PinScreen(
 
         @Composable
         fun PinInputPanel(compact: Boolean = false) {
+            val useCompact = compact || isCompactPhone
+            val boxW = if (isTinyPhone) 38.dp else if (useCompact) 42.dp else 46.dp
+            val boxH = if (isTinyPhone) 40.dp else if (useCompact) 44.dp else 48.dp
+            val boxGap = if (isTinyPhone) 6.dp else if (useCompact) 7.dp else 8.dp
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(top = if (compact) 8.dp else 16.dp)
+                modifier = Modifier.padding(top = if (isTinyPhone) 2.dp else if (useCompact) 6.dp else 12.dp)
             ) {
                 Text(
                     text = "کد اشتراک خود را وارد کنید",
-                    fontSize = if (compact) 20.sp else 21.sp,
+                    fontSize = if (isTinyPhone) 17.sp else if (useCompact) 18.5.sp else 21.sp,
                     fontWeight = FontWeight.Black,
                     color = colors.textPrimary,
                     textAlign = TextAlign.Center
                 )
-                Spacer(modifier = Modifier.height(4.dp))
+                Spacer(modifier = Modifier.height(if (useCompact) 2.dp else 4.dp))
                 Text(
-                    text = if (isTv) "با کلیدهای عددی کنترل، کیبورد صفحه یا جای‌گذاری کد اشتراک را وارد نمایید" else "کد اشتراک اختصاصی خود را وارد یا جای‌گذاری نمایید",
-                    fontSize = 12.5.sp,
+                    text = if (isTv) "با کلیدهای عددی کنترل یا جای‌گذاری، کد اشتراک را وارد نمایید" else "کد اشتراک اختصاصی خود را وارد یا جای‌گذاری نمایید",
+                    fontSize = if (useCompact) 11.5.sp else 12.5.sp,
                     fontWeight = FontWeight.Medium,
                     color = colors.textSecondary,
-                    textAlign = TextAlign.Center
+                    textAlign = TextAlign.Center,
+                    maxLines = 1
                 )
 
-                Spacer(modifier = Modifier.height(if (compact) 14.dp else 18.dp))
+                Spacer(modifier = Modifier.height(if (isTinyPhone) 8.dp else if (useCompact) 10.dp else 14.dp))
 
-                if (isTv || !isLandscapeTv) {
-                    // Hidden BasicTextField for soft keyboard input (Mobile + minimalist Google TV remotes)
+                if (!isTv && !isLandscapeTv) {
+                    // Hidden BasicTextField for soft keyboard input (Mobile only — TV uses hardware remote digits)
                     BasicTextField(
                         value = enteredPin,
                         onValueChange = { newRaw ->
                             if (!isLockedOut && !isLoading && !isSuccess) {
                                 val cleaned = cleanPinDigits(newRaw).take(PIN_LENGTH)
-                                val isPasteJump = cleaned.length - enteredPin.length > 1
                                 if (cleaned != enteredPin) {
                                     performClickHaptic()
                                     enteredPin = cleaned
                                     if (cleaned.length == PIN_LENGTH) {
-                                        if (isTv) {
-                                            keyboardController?.hide()
-                                        }
                                         onPinComplete(cleaned)
-                                    } else if ((!isTv || isPasteJump) && cleaned.length == 8) {
+                                    } else if (cleaned.length == 8) {
                                         onPinComplete(cleaned)
                                     }
                                 }
@@ -512,11 +521,8 @@ fun PinScreen(
                         ),
                         keyboardActions = KeyboardActions(
                             onDone = {
-                                if (isTv) keyboardController?.hide()
                                 if (enteredPin.length == PIN_LENGTH || enteredPin.length == 8) {
                                     onPinComplete(enteredPin)
-                                } else if (isTv) {
-                                    try { confirmFocusRequester.requestFocus() } catch (_: Exception) {}
                                 }
                             }
                         )
@@ -527,20 +533,12 @@ fun PinScreen(
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = if (isTv) {
-                            Modifier
-                                .clip(RoundedCornerShape(18.dp))
-                                .tvClickable(shape = RoundedCornerShape(18.dp), glowColor = colors.jadeGreen, enabled = !isLockedOut) {
-                                    try { focusRequester.requestFocus() } catch (_: Exception) {}
-                                    keyboardController?.show()
-                                }
-                                .padding(6.dp)
-                        } else Modifier
+                        verticalArrangement = Arrangement.spacedBy(boxGap),
+                        modifier = if (isTv) Modifier.padding(6.dp) else Modifier
                     ) {
                         for (rowIdx in 0..1) {
                             Row(
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(boxGap),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 val startIdx = rowIdx * 5
@@ -551,21 +549,21 @@ fun PinScreen(
 
                                     Box(
                                         modifier = Modifier
-                                            .size(width = 46.dp, height = 48.dp)
+                                            .size(width = boxW, height = boxH)
                                             .then(
                                                 if (hasDigit) {
-                                                    Modifier.luxuryCushion(shape = RoundedCornerShape(14.dp), elevation = 4.dp)
+                                                    Modifier.luxuryCushion(shape = RoundedCornerShape(if (useCompact) 12.dp else 14.dp), elevation = 3.dp)
                                                 } else {
-                                                    Modifier.luxuryWell(shape = RoundedCornerShape(14.dp))
+                                                    Modifier.luxuryWell(shape = RoundedCornerShape(if (useCompact) 12.dp else 14.dp))
                                                 }
                                             )
                                             .then(
                                                 if (isCurrent || isSuccess) {
-                                                    Modifier.border(2.dp, colors.jadeGreen, RoundedCornerShape(14.dp))
+                                                    Modifier.border(2.dp, colors.jadeGreen, RoundedCornerShape(if (useCompact) 12.dp else 14.dp))
                                                 } else Modifier
                                             )
                                             .then(
-                                                if (!isLandscapeTv) {
+                                                if (!isTv && !isLandscapeTv) {
                                                     Modifier.clickable {
                                                         focusRequester.requestFocus()
                                                         keyboardController?.show()
@@ -577,7 +575,7 @@ fun PinScreen(
                                         if (digitChar != null) {
                                             Text(
                                                 text = digitChar,
-                                                fontSize = 22.sp,
+                                                fontSize = if (useCompact) 19.sp else 22.sp,
                                                 fontWeight = FontWeight.ExtraBold,
                                                 color = colors.textPrimary,
                                                 textAlign = TextAlign.Center
@@ -605,77 +603,8 @@ fun PinScreen(
                     }
                 }
 
-                // Live Preview Badge
-                if (enteredPin.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Box(
-                        modifier = Modifier
-                            .luxuryWell(shape = RoundedCornerShape(16.dp))
-                            .padding(horizontal = 14.dp, vertical = 6.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text(
-                                text = "کد وارد شده:",
-                                fontSize = 12.sp,
-                                color = colors.textSecondary,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                val formattedPin = when {
-                                    enteredPin.length == 8 -> enteredPin.take(4) + " " + enteredPin.drop(4)
-                                    enteredPin.length > 5 -> enteredPin.take(5) + " " + enteredPin.drop(5)
-                                    else -> enteredPin
-                                }
-                                Text(
-                                    text = formattedPin,
-                                    fontSize = 17.sp,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    color = colors.jadeGreen,
-                                    letterSpacing = 2.sp
-                                )
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                if (!isTv) {
-                    // Paste from Clipboard Button (shown inline on Mobile; TV uses remote action row)
-                    Box(
-                        modifier = Modifier
-                            .luxuryCushion(shape = RoundedCornerShape(16.dp), elevation = 4.dp)
-                            .tvClickable(shape = RoundedCornerShape(16.dp), glowColor = colors.skyBlue, enabled = !isLockedOut) {
-                                handlePasteFromClipboard()
-                            }
-                            .padding(horizontal = 14.dp, vertical = 7.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.ContentPaste,
-                                contentDescription = "جای‌گذاری کد",
-                                tint = colors.skyBlue,
-                                modifier = Modifier.size(15.dp)
-                            )
-                            Text(
-                                text = "جای‌گذاری کد (Paste)",
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = colors.skyBlue
-                            )
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(10.dp))
-                }
-
+                // Fixed-height slot for Live Preview / Loading / Error so layout NEVER jumps while typing
+                Spacer(modifier = Modifier.height(if (useCompact) 6.dp else 8.dp))
                 if (isLockedOut) {
                     val mm = remainingSeconds / 60
                     val ss = remainingSeconds % 60
@@ -684,9 +613,9 @@ fun PinScreen(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .luxuryCushion(shape = RoundedCornerShape(18.dp), elevation = 4.dp)
-                            .border(1.dp, colors.coralRed.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
-                            .padding(vertical = 12.dp, horizontal = 16.dp)
+                            .luxuryCushion(shape = RoundedCornerShape(16.dp), elevation = 4.dp)
+                            .border(1.dp, colors.coralRed.copy(alpha = 0.5f), RoundedCornerShape(16.dp))
+                            .padding(vertical = 10.dp, horizontal = 14.dp)
                     ) {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
@@ -700,25 +629,25 @@ fun PinScreen(
                                     imageVector = Icons.Default.LockClock,
                                     contentDescription = "قفل موقت",
                                     tint = colors.coralRed,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
                                     text = "ورود ۳ بار ناموفق بود - حساب موقتاً مسدود شد",
-                                    fontSize = 12.5.sp,
+                                    fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = colors.coralRed
                                 )
                             }
-                            Spacer(modifier = Modifier.height(4.dp))
+                            Spacer(modifier = Modifier.height(3.dp))
                             Text(
                                 text = "امکان تلاش مجدد تا: $timerStr",
-                                fontSize = 16.sp,
+                                fontSize = 15.sp,
                                 fontFamily = FontFamily.Monospace,
                                 fontWeight = FontWeight.Bold,
                                 color = colors.textPrimary
                             )
-                            Spacer(modifier = Modifier.height(8.dp))
+                            Spacer(modifier = Modifier.height(6.dp))
                             var isCheckingUnlock by remember { mutableStateOf(false) }
                             Box(
                                 modifier = Modifier
@@ -730,38 +659,135 @@ fun PinScreen(
                                             isCheckingUnlock = false
                                         }
                                     }
-                                    .padding(horizontal = 14.dp, vertical = 7.dp)
+                                    .padding(horizontal = 12.dp, vertical = 6.dp)
                             ) {
                                 Text(
                                     text = if (isCheckingUnlock) "در حال استعلام..." else "🔓 استعلام رفع مسدودی از سرور",
-                                    fontSize = 12.sp,
+                                    fontSize = 11.5.sp,
                                     fontWeight = FontWeight.Bold,
                                     color = colors.jadeGreen
                                 )
                             }
                         }
                     }
-                } else if (isLoading) {
-                    CircularProgressIndicator(
-                        color = colors.jadeGreen,
-                        modifier = Modifier.size(28.dp),
-                        strokeWidth = 3.dp
-                    )
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Text(
-                        text = "در حال بررسی کد اشتراک...",
-                        fontSize = 12.sp,
-                        color = colors.textSecondary
-                    )
-                } else if (!errorMessage.isNullOrEmpty()) {
-                    Text(
-                        text = errorMessage,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = colors.coralRed,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(horizontal = 16.dp)
-                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(if (useCompact) 36.dp else 40.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        when {
+                            isLoading -> {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    CircularProgressIndicator(
+                                        color = colors.jadeGreen,
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.5.dp
+                                    )
+                                    Text(
+                                        text = "در حال بررسی کد اشتراک...",
+                                        fontSize = 12.sp,
+                                        color = colors.textSecondary
+                                    )
+                                }
+                            }
+                            !errorMessage.isNullOrEmpty() -> {
+                                Text(
+                                    text = errorMessage,
+                                    fontSize = if (useCompact) 11.5.sp else 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = colors.coralRed,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 2,
+                                    modifier = Modifier.padding(horizontal = 8.dp)
+                                )
+                            }
+                            enteredPin.isNotEmpty() -> {
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(14.dp))
+                                            .background(colors.jadeGreen.copy(alpha = 0.08f))
+                                            .border(0.8.dp, colors.jadeGreen.copy(alpha = 0.3f), RoundedCornerShape(14.dp))
+                                            .padding(horizontal = 14.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = "کد وارد شده:",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = colors.textSecondary,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                                            val formattedPin = when {
+                                                enteredPin.length == 8 -> enteredPin.take(4) + " " + enteredPin.drop(4)
+                                                enteredPin.length > 5 -> enteredPin.take(5) + " " + enteredPin.drop(5)
+                                                else -> enteredPin
+                                            }
+                                            Text(
+                                                text = formattedPin,
+                                                fontSize = if (useCompact) 15.sp else 16.sp,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                color = colors.jadeGreen,
+                                                letterSpacing = 1.8.sp,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            else -> {
+                                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                                    Text(
+                                        text = "${enteredPin.length} از $PIN_LENGTH رقم (یا کد ۸ رقمی قدیمی)",
+                                        fontSize = 11.sp,
+                                        color = colors.textMuted,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(if (useCompact) 6.dp else 8.dp))
+
+                if (!isTv) {
+                    // Paste from Clipboard Button (shown inline on Mobile; TV uses remote action row)
+                    Box(
+                        modifier = Modifier
+                            .luxuryCushion(shape = RoundedCornerShape(14.dp), elevation = 3.dp)
+                            .tvClickable(shape = RoundedCornerShape(14.dp), glowColor = colors.skyBlue, enabled = !isLockedOut) {
+                                handlePasteFromClipboard()
+                            }
+                            .padding(horizontal = 14.dp, vertical = if (useCompact) 6.dp else 7.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.ContentPaste,
+                                contentDescription = "جای‌گذاری کد",
+                                tint = colors.skyBlue,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = "جای‌گذاری کد (Paste)",
+                                fontSize = if (useCompact) 11.5.sp else 12.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = colors.skyBlue
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -776,7 +802,7 @@ fun PinScreen(
                 verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp)
             ) {
                 if (isTv) {
-                    // Android TV Remote Controls (no touch 0-9 grid; supports IR hardware digits + soft IME keyboard)
+                    // Android TV Remote Controls (hardware remote numeric keys only — zero virtual keyboard)
                     val canSubmit = (enteredPin.length == PIN_LENGTH || enteredPin.length == 8) && !isLoading && !isSuccess && !isLockedOut
                     Column(
                         modifier = Modifier.fillMaxWidth(),
@@ -787,37 +813,13 @@ fun PinScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .focusProperties { down = confirmFocusRequester },
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(50.dp)
-                                    .luxuryCushion(shape = RoundedCornerShape(16.dp), elevation = 4.dp)
-                                    .tvClickable(shape = RoundedCornerShape(16.dp), glowColor = colors.jadeGreen, enabled = !isLockedOut) {
-                                        try { focusRequester.requestFocus() } catch (_: Exception) {}
-                                        keyboardController?.show()
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.Keyboard,
-                                        contentDescription = "کیبورد صفحه",
-                                        tint = colors.jadeGreen,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Text("کیبورد", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
-                                }
-                            }
-
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(50.dp)
+                                    .focusRequester(clearFocusRequester)
                                     .luxuryCushion(shape = RoundedCornerShape(16.dp), elevation = 4.dp)
                                     .tvClickable(shape = RoundedCornerShape(16.dp), glowColor = colors.coralRed, enabled = !isLockedOut) {
                                         onBackspacePress()
@@ -834,7 +836,7 @@ fun PinScreen(
                                         tint = if (enteredPin.isNotEmpty()) colors.coralRed else colors.textSecondary,
                                         modifier = Modifier.size(18.dp)
                                     )
-                                    Text("پاک کردن", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                                    Text("پاک کردن", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
                                 }
                             }
 
@@ -858,7 +860,7 @@ fun PinScreen(
                                         tint = colors.skyBlue,
                                         modifier = Modifier.size(18.dp)
                                     )
-                                    Text("جای‌گذاری", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                                    Text("جای‌گذاری", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
                                 }
                             }
                         }
@@ -915,21 +917,23 @@ fun PinScreen(
                         listOf("back", "0", "submit")
                     )
 
+                    val keyGap = if (isTinyPhone) 6.dp else if (compact || isCompactPhone) 7.dp else 9.dp
+                    val keyHeight = if (isTinyPhone) 44.dp else if (compact || isCompactPhone) 48.dp else 54.dp
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp)
+                            verticalArrangement = Arrangement.spacedBy(keyGap)
                         ) {
                             for (row in rows) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(if (compact) 8.dp else 10.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(keyGap)
                                 ) {
                                     for (item in row) {
                                         Box(
                                             modifier = Modifier
                                                 .weight(1f)
-                                                .height(if (compact) 54.dp else 56.dp),
+                                                .height(keyHeight),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             val buttonAlpha = if (isLockedOut) 0.35f else 1f
@@ -1012,7 +1016,7 @@ fun PinScreen(
                                                     ) {
                                                         Text(
                                                             text = item,
-                                                            fontSize = 26.sp,
+                                                            fontSize = if (isTinyPhone) 21.sp else if (isCompactPhone) 23.sp else 26.sp,
                                                             fontWeight = FontWeight.ExtraBold,
                                                             color = colors.textPrimary.copy(alpha = buttonAlpha)
                                                         )
@@ -1031,12 +1035,11 @@ fun PinScreen(
                 if (!isTv) {
                     Box(
                         modifier = Modifier
-                            .fillMaxWidth(0.92f)
-                            .height(48.dp)
-                            .padding(top = 4.dp)
-                            .shadow(4.dp, RoundedCornerShape(20.dp), ambientColor = colors.coralRed.copy(alpha = 0.2f))
-                            .background(colors.coralCtaBrush, RoundedCornerShape(20.dp))
-                            .border(1.dp, colors.coralCtaBorder, RoundedCornerShape(20.dp))
+                            .fillMaxWidth(0.94f)
+                            .height(if (isTinyPhone) 38.dp else if (isCompactPhone) 42.dp else 46.dp)
+                            .shadow(4.dp, RoundedCornerShape(18.dp), ambientColor = colors.coralRed.copy(alpha = 0.2f))
+                            .background(colors.coralCtaBrush, RoundedCornerShape(18.dp))
+                            .border(1.dp, colors.coralCtaBorder, RoundedCornerShape(18.dp))
                             .tvClickable(shape = RoundedCornerShape(20.dp), glowColor = colors.coralRed) {
                                 try {
                                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me/asan_vpn_p_bot"))
@@ -1161,15 +1164,17 @@ fun PinScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .verticalScroll(scrollState)
-                    .padding(horizontal = 20.dp, vertical = 14.dp),
+                    .navigationBarsPadding()
+                    .padding(horizontal = if (isCompactPhone) 16.dp else 20.dp, vertical = if (isTinyPhone) 6.dp else if (isCompactPhone) 10.dp else 14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.SpaceBetween
+                verticalArrangement = Arrangement.Top
             ) {
-                HeaderBar(compact = false)
+                HeaderBar(compact = isCompactPhone)
                 UpdateBadge()
-                PinInputPanel(compact = false)
-                KeypadAndFooter(compact = false)
+                Spacer(modifier = Modifier.weight(1f))
+                PinInputPanel(compact = isCompactPhone)
+                Spacer(modifier = Modifier.weight(1f))
+                KeypadAndFooter(compact = isCompactPhone)
             }
         }
 

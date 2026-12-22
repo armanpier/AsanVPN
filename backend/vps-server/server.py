@@ -39,9 +39,9 @@ DASHBOARD_HTML_PATH = "/etc/asanvpn/dashboard.html"
 ADMIN_PASSWORD = "Arman4237340"
 SUPPORT_PHONE = "+989120000000"
 SUPPORT_TELEGRAM = "AsanSupport"
-APP_VERSION = "1.4.11"
-APP_VERSION_CODE = 117
-GITHUB_APK_URL = "https://github.com/armanpier/AsanVPN/releases/download/v1.4.11/AsanVPN-v1.4.11-universal.apk"
+APP_VERSION = "1.4.12"
+APP_VERSION_CODE = 118
+GITHUB_APK_URL = "https://github.com/armanpier/AsanVPN/releases/download/v1.4.12/AsanVPN-v1.4.12-universal.apk"
 EDGE_SECRET = "asanvpn-edge-internal-secret-2026"
 CLIENT_HMAC_SECRET = "AsanVpn_HmacSec_2026_SecureKey_9f8b2c"
 

@@ -253,6 +253,22 @@ class AsanVpnService : VpnService() {
         prefs = PreferencesManager(this)
         createNotificationChannel()
         V2RayCoreManager.initCore(this)
+        if (!com.asanvpn.app.BuildConfig.IS_TV_EDITION) {
+            serviceScope.launch {
+                tunnelStatusState.collect { st ->
+                    runCatching {
+                        com.asanvpn.app.widget.AsanVpnWidgetUpdater.updateAll(
+                            this@AsanVpnService,
+                            st,
+                            currentServerRemarkFlow.value
+                        )
+                    }
+                    if (st == ConnectionState.DISCONNECTED) {
+                        com.asanvpn.app.widget.AsanVpnWidgetUpdater.resetTrafficCounters()
+                    }
+                }
+            }
+        }
         V2RayCoreManager.onUnexpectedShutdownListener = {
             if (isRunning && !isStoppingIntentionally.get()) {
                 Log.w("AsanVpnService", "Go core reported unexpected shutdown! Scheduling self-heal...")
@@ -1740,6 +1756,15 @@ class AsanVpnService : VpnService() {
                     }
                     if (stats != null) {
                         lastDownlinkBytes = stats.downlinkBytes
+                        if (!com.asanvpn.app.BuildConfig.IS_TV_EDITION) {
+                            runCatching {
+                                com.asanvpn.app.widget.AsanVpnWidgetUpdater.updateTraffic(
+                                    this@AsanVpnService,
+                                    stats.downlinkBytes,
+                                    stats.uplinkBytes
+                                )
+                            }
+                        }
                     }
 
                     val isTrafficFlowing = (downlinkDelta > 512L && timeDelta < 6000L)

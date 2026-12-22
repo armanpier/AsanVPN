@@ -369,15 +369,15 @@ export default {
       return new Response(JSON.stringify({
         success: true,
         edition: edNorm,
-        versionName: "1.4.11",
-        versionCode: 117,
+        versionName: "1.4.12",
+        versionCode: 118,
         forceUpdate: false,
         totalSize: isTvReq ? 85856002 : 85858566,
         downloadUrl: `https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir${dlPath}?abi=${encodeURIComponent(fallbackAbi)}&edition=${edNorm}`,
         fallbackUrl: `http://85.202.207.115${dlPath}?abi=${encodeURIComponent(fallbackAbi)}&edition=${edNorm}`,
         githubUrl: isTvReq
-          ? "https://github.com/armanpier/AsanVPN/releases/download/v1.4.11/AsanVPN-TV-v1.4.11-universal.apk"
-          : "https://github.com/armanpier/AsanVPN/releases/download/v1.4.11/AsanVPN-v1.4.11-universal.apk",
+          ? "https://github.com/armanpier/AsanVPN/releases/download/v1.4.12/AsanVPN-TV-v1.4.12-universal.apk"
+          : "https://github.com/armanpier/AsanVPN/releases/download/v1.4.12/AsanVPN-v1.4.12-universal.apk",
         releaseNotes: isTvReq ? "نسخه اختصاصی Android TV" : "نسخه اندروید",
         publishedAt: Math.floor(Date.now() / 1000)
       }), {
@@ -418,8 +418,8 @@ export default {
       query.set('edition', isTvReq ? 'tv' : 'mobile');
       const domesticUrl = `https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir${dlPath}?${query.toString()}`;
       const targetGithubUrl = isTvReq
-        ? "https://github.com/armanpier/AsanVPN/releases/download/v1.4.11/AsanVPN-TV-v1.4.11-universal.apk"
-        : "https://github.com/armanpier/AsanVPN/releases/download/v1.4.11/AsanVPN-v1.4.11-universal.apk";
+        ? "https://github.com/armanpier/AsanVPN/releases/download/v1.4.12/AsanVPN-TV-v1.4.12-universal.apk"
+        : "https://github.com/armanpier/AsanVPN/releases/download/v1.4.12/AsanVPN-v1.4.12-universal.apk";
 
       const redirectTarget = urlObj.searchParams.get('source') === 'github' ? targetGithubUrl : domesticUrl;
       return new Response(null, {
