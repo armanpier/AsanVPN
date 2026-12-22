@@ -175,7 +175,7 @@ class VpnRepository(private val context: Context) {
         }
 
         override fun lookup(hostname: String): List<InetAddress> {
-            if (hostname.contains("arvanedge.ir")) {
+            if (hostname.contains("arvanedge.ir") || hostname == "asancloud.top" || hostname.endsWith(".asancloud.top")) {
                 return try {
                     val sys = Dns.SYSTEM.lookup(hostname).filter { addr ->
                         val h = addr.hostAddress ?: ""
@@ -331,7 +331,8 @@ class VpnRepository(private val context: Context) {
     // Obfuscated endpoints to prevent static string extraction
     private val workerEndpoints by lazy {
         listOf(
-            sec("Mi4uKilgdXU7KTs0LCo0dz47KTI4NTsoPnQ7KDc7NCozPyh3NSIsKCJ0OygsOzQ/Pj0/dDMo"), // ArvanCloud Edge Gateway (Iran Direct - Unblocked)
+            sec("Mi4uKilgdXU7KTs0OTY1Lz50LjUq"), // Primary Official Domain (https://asancloud.top - ArvanCloud CDN)
+            sec("Mi4uKilgdXU7KTs0LCo0dz47KTI4NTsoPnQ7KDc7NCozPyh3NSIsKCJ0OygsOzQ/Pj0/dDMo"), // Backup ArvanCloud Edge Gateway (Iran Direct - Unblocked)
             sec("Mi4uKmB1dWJvdGhqaHRoam10a2tv"), // Direct VPS (http://85.202.207.115 - 100% DNS & SSL immune)
             sec("Mi4uKilgdXU7KTs0LCo0dy01KDE/KHQyM3c+Pyo2NSN0LTUoMT8oKXQ+Pyw="), // Cloudflare Worker (Fallback 1)
             sec("Mi4uKilgdXUpKjsoPzU0P3QzOS8="), // spareone.icu (Fallback 2)

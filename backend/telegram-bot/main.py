@@ -3438,8 +3438,9 @@ async def send_download_info(update: Update, context: ContextTypes.DEFAULT_TYPE)
         await query.answer()
 
     support_username = await db.get_setting("support_username", "@Asanvpnsupport_bot")
-    universal_apk_url = await db.get_setting("app_download_url", "https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir/download")
-    cdn_download_url = "https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir/download"
+    universal_apk_url = await db.get_setting("app_download_url", "https://asancloud.top/download")
+    cdn_download_url = universal_apk_url or "https://asancloud.top/download"
+    backup_download_url = "https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir/download"
 
     text = (
         "📱 <b>دانلود نرم‌افزار رسمی آسان وی‌پی‌ان (نسخه جدید v1.3.32)</b>\n"
@@ -3461,6 +3462,9 @@ async def send_download_info(update: Update, context: ContextTypes.DEFAULT_TYPE)
     keyboard = InlineKeyboardMarkup([
         [
             InlineKeyboardButton("⚡ دانلود مستقیم نسخه جامع (Android Universal)", url=cdn_download_url, style="primary")
+        ],
+        [
+            InlineKeyboardButton("🔄 لینک دانلود پشتیبان (Arvan Backup)", url=backup_download_url, style="primary")
         ],
         [
             InlineKeyboardButton("🛡️ راهنمای رفع اخطار اسکن در شیائومی و سامسونگ", callback_data="guide_install_scan", style="success")

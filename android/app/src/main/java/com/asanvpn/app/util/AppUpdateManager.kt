@@ -68,7 +68,7 @@ object AppUpdateManager {
         }
 
         override fun lookup(hostname: String): List<InetAddress> {
-            if (hostname.contains("arvanedge.ir")) {
+            if (hostname.contains("arvanedge.ir") || hostname == "asancloud.top" || hostname.endsWith(".asancloud.top")) {
                 return try {
                     val sys = Dns.SYSTEM.lookup(hostname).filter { addr ->
                         val h = addr.hostAddress ?: ""
@@ -243,6 +243,7 @@ object AppUpdateManager {
         // 1. Try domestic endpoints first, passing device ABI (v7/v8) and edition (mobile/tv)
         val timestamp = System.currentTimeMillis()
         val workerUrls = listOf(
+            "https://asancloud.top$versionPath?abi=$deviceAbi&edition=$edition&_t=$timestamp",
             "https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir$versionPath?abi=$deviceAbi&edition=$edition&_t=$timestamp",
             "http://85.202.207.115$versionPath?abi=$deviceAbi&edition=$edition&_t=$timestamp",
             "https://asanvpn-worker.hi-deploy.workers.dev$versionPath?abi=$deviceAbi&edition=$edition&_t=$timestamp",
@@ -282,8 +283,8 @@ object AppUpdateManager {
                             }
                             val remoteName = json.get("versionName")?.asString ?: ""
                             val remoteCode = json.get("versionCode")?.asInt ?: 0
-                            var workerDownloadUrl = json.get("downloadUrl")?.asString ?: "https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir$dlPath?abi=$deviceAbi&edition=$edition"
-                            var fallbackDownloadUrl = json.get("fallbackUrl")?.asString ?: "http://85.202.207.115$dlPath?abi=$deviceAbi&edition=$edition"
+                            var workerDownloadUrl = json.get("downloadUrl")?.asString ?: "https://asancloud.top$dlPath?abi=$deviceAbi&edition=$edition"
+                            var fallbackDownloadUrl = json.get("fallbackUrl")?.asString ?: "https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir$dlPath?abi=$deviceAbi&edition=$edition"
                             val defaultGhApk = if (isTv) "AsanVPN-TV-v$remoteName-universal.apk" else "AsanVPN-v$remoteName-universal.apk"
                             val githubAssetUrl = json.get("githubUrl")?.asString
                                 ?: "https://github.com/armanpier/AsanVPN/releases/download/v$remoteName/$defaultGhApk"
@@ -319,10 +320,10 @@ object AppUpdateManager {
                             }
 
                             if (!isCompatibleUpdateUrl(workerDownloadUrl, isTv)) {
-                                workerDownloadUrl = "https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir$dlPath?abi=$deviceAbi&edition=$edition"
+                                workerDownloadUrl = "https://asancloud.top$dlPath?abi=$deviceAbi&edition=$edition"
                             }
                             if (!isCompatibleUpdateUrl(fallbackDownloadUrl, isTv)) {
-                                fallbackDownloadUrl = "http://85.202.207.115$dlPath?abi=$deviceAbi&edition=$edition"
+                                fallbackDownloadUrl = "https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir$dlPath?abi=$deviceAbi&edition=$edition"
                             }
 
                             val isNewer = remoteCode > currentCode || isNewerVersion(remoteName, currentName)
@@ -467,7 +468,9 @@ object AppUpdateManager {
             candidates.add(fallbackUrl.trim())
         }
 
-        // 2. High-priority: Fast domestic Iranian HTTPS edge with strict edition path/query
+        // 2. High-priority: Official custom domain + backup original ArvanCloud edge
+        candidates.add("https://asancloud.top$dlPath?abi=$deviceAbi$edParam")
+        candidates.add("https://asancloud.top$dlPath?abi=universal$edParam")
         candidates.add("https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir$dlPath?abi=$deviceAbi$edParam")
         candidates.add("https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir$dlPath?abi=universal$edParam")
 

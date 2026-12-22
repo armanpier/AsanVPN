@@ -4287,20 +4287,25 @@ def get_app_update_info(abi: str = None, edition: str = "mobile") -> dict:
 
     dl_path = "/download/tv" if is_tv else "/download"
     ed_q = "&edition=tv" if is_tv else "&edition=mobile"
+    primary_base = str(os.environ.get("ASANVPN_PUBLIC_URL") or "https://asancloud.top").rstrip("/")
+    backup_arvan_base = "https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir"
     abis_info = {
         "arm64-v8a": {
-            "url": f"https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir{dl_path}?abi=arm64-v8a{ed_q}",
-            "fallbackUrl": f"http://85.202.207.115{dl_path}?abi=arm64-v8a{ed_q}",
+            "url": f"{primary_base}{dl_path}?abi=arm64-v8a{ed_q}",
+            "backupUrl": f"{backup_arvan_base}{dl_path}?abi=arm64-v8a{ed_q}",
+            "fallbackUrl": f"{backup_arvan_base}{dl_path}?abi=arm64-v8a{ed_q}",
             "size": sizes["arm64-v8a"]
         },
         "armeabi-v7a": {
-            "url": f"https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir{dl_path}?abi=armeabi-v7a{ed_q}",
-            "fallbackUrl": f"http://85.202.207.115{dl_path}?abi=armeabi-v7a{ed_q}",
+            "url": f"{primary_base}{dl_path}?abi=armeabi-v7a{ed_q}",
+            "backupUrl": f"{backup_arvan_base}{dl_path}?abi=armeabi-v7a{ed_q}",
+            "fallbackUrl": f"{backup_arvan_base}{dl_path}?abi=armeabi-v7a{ed_q}",
             "size": sizes["armeabi-v7a"]
         },
         "universal": {
-            "url": f"https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir{dl_path}?abi=universal{ed_q}",
-            "fallbackUrl": f"http://85.202.207.115{dl_path}?abi=universal{ed_q}",
+            "url": f"{primary_base}{dl_path}?abi=universal{ed_q}",
+            "backupUrl": f"{backup_arvan_base}{dl_path}?abi=universal{ed_q}",
+            "fallbackUrl": f"{backup_arvan_base}{dl_path}?abi=universal{ed_q}",
             "size": sizes["universal"]
         }
     }
@@ -4322,7 +4327,9 @@ def get_app_update_info(abi: str = None, edition: str = "mobile") -> dict:
         "forceUpdate": force_update,
         "totalSize": target_size,
         "downloadUrl": target_dl,
+        "backupUrl": f"{backup_arvan_base}{dl_path}?abi={abi if abi in abis_info else 'universal'}{ed_q}",
         "fallbackUrl": target_fallback,
+        "vpsFallbackUrl": f"http://85.202.207.115{dl_path}?abi={abi if abi in abis_info else 'universal'}{ed_q}",
         "shareUrl": share_url,
         "githubUrl": f"https://github.com/armanpier/AsanVPN/releases/download/v{ver_name}/{gh_apk}",
         "releaseNotes": notes,
