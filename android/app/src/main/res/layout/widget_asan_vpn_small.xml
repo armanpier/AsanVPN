@@ -3,67 +3,88 @@
     android:id="@+id/widget_small_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_bg_card"
     android:gravity="center_vertical"
+    android:layoutDirection="ltr"
     android:orientation="horizontal"
-    android:paddingLeft="12dp"
-    android:paddingTop="8dp"
-    android:paddingRight="12dp"
-    android:paddingBottom="8dp">
+    android:padding="@dimen/widget_outer_padding">
 
-    <ImageButton
-        android:id="@+id/widget_small_toggle"
-        android:layout_width="46dp"
-        android:layout_height="46dp"
-        android:background="@drawable/widget_btn_off"
-        android:contentDescription="روشن یا خاموش کردن وی‌پی‌ان"
-        android:padding="11dp"
-        android:scaleType="fitCenter"
-        android:src="@drawable/ic_widget_power"
-        android:tint="#475569" />
-
+    <!-- Full-box frosted glass card maximizing button & status readability -->
     <LinearLayout
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="10dp"
-        android:layout_weight="1"
-        android:gravity="end"
-        android:orientation="vertical">
-
-        <TextView
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:text="آسان وی‌پی‌ان"
-            android:textColor="@color/widget_text_primary"
-            android:textSize="13sp"
-            android:textStyle="bold" />
+        android:id="@+id/widget_small_card"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@drawable/widget_bg_card_light"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingLeft="14dp"
+        android:paddingTop="10dp"
+        android:paddingRight="11dp"
+        android:paddingBottom="10dp">
 
         <LinearLayout
-            android:layout_width="wrap_content"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginTop="3dp"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
+            android:layout_marginEnd="8dp"
+            android:layout_weight="1"
+            android:gravity="start"
+            android:orientation="vertical">
 
             <TextView
-                android:id="@+id/widget_small_status"
+                android:id="@+id/widget_small_brand"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
+                android:ellipsize="end"
+                android:letterSpacing="0.04"
                 android:maxLines="1"
-                android:text="اتصال قطع"
-                android:textColor="@color/widget_text_secondary"
-                android:textSize="11.5sp"
+                android:text="ASAN VPN"
+                android:textColor="@color/widget_text_primary"
+                android:textDirection="ltr"
+                android:textSize="14.5sp"
                 android:textStyle="bold" />
 
-            <ImageView
-                android:id="@+id/widget_small_dot"
-                android:layout_width="8dp"
-                android:layout_height="8dp"
-                android:layout_marginStart="5dp"
-                android:background="@drawable/widget_dot_off"
-                android:contentDescription="@null" />
+            <LinearLayout
+                android:id="@+id/widget_small_status_pill"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:background="@drawable/widget_pill_bg_light"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingLeft="9dp"
+                android:paddingTop="3.5dp"
+                android:paddingRight="9dp"
+                android:paddingBottom="3.5dp">
+
+                <ImageView
+                    android:id="@+id/widget_small_dot"
+                    android:layout_width="7dp"
+                    android:layout_height="7dp"
+                    android:background="@drawable/widget_dot_off"
+                    android:contentDescription="@null" />
+
+                <TextView
+                    android:id="@+id/widget_small_status"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="5dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="قطع"
+                    android:textColor="@color/widget_status_off"
+                    android:textSize="11.5sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
         </LinearLayout>
+
+        <ImageButton
+            android:id="@+id/widget_small_toggle"
+            android:layout_width="56dp"
+            android:layout_height="56dp"
+            android:background="@drawable/widget_btn_off"
+            android:contentDescription="Toggle ASAN VPN"
+            android:padding="16dp"
+            android:scaleType="centerInside"
+            android:src="@drawable/ic_widget_power"
+            android:tint="@color/widget_power_off_icon" />
     </LinearLayout>
 </LinearLayout>

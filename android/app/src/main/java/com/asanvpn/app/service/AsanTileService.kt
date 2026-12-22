@@ -96,14 +96,14 @@ class AsanTileService : TileService() {
         when {
             !hasPin -> {
                 tile.state = Tile.STATE_UNAVAILABLE
-                tile.label = "آسان وی‌پی‌ان"
+                tile.label = "ASAN VPN"
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     tile.subtitle = "نیاز به ورود"
                 }
             }
             state == ConnectionState.CONNECTED -> {
                 tile.state = Tile.STATE_ACTIVE
-                tile.label = "آسان وی‌پی‌ان"
+                tile.label = "ASAN VPN"
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     tile.subtitle = remark.ifBlank { "متصل" }
                 }
@@ -117,7 +117,7 @@ class AsanTileService : TileService() {
             }
             else -> {
                 tile.state = Tile.STATE_INACTIVE
-                tile.label = "آسان وی‌پی‌ان"
+                tile.label = "ASAN VPN"
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     tile.subtitle = "قطع"
                 }

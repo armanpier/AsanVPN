@@ -12,8 +12,8 @@ android {
         applicationId = "com.asanvpn.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 118
-        versionName = "1.4.12"
+        versionCode = 122
+        versionName = "1.4.16"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -33,7 +33,7 @@ android {
             applicationIdSuffix = ".tv"
             versionNameSuffix = "-TV"
             buildConfigField("boolean", "IS_TV_EDITION", "true")
-            resValue("string", "app_name", "آسان وی‌پی‌ان TV")
+            resValue("string", "app_name", "ASAN VPN TV")
         }
     }
 

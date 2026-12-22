@@ -1,7 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Porcelain Frosted Glass (Day) — Gemini Neon High Spec -->
+    <color name="widget_glass_fill_start">#DEF8FAFC</color>
+    <color name="widget_glass_fill_end">#B8E2E8F0</color>
+    <color name="widget_glass_sheen_top">#7AFFFFFF</color>
+    <color name="widget_glass_rim_inner">#99FFFFFF</color>
+    <color name="widget_glass_border_outer">#240F172A</color>
+    <color name="widget_glass_pill_fill">#88FFFFFF</color>
+    <color name="widget_glass_pill_stroke">#73FFFFFF</color>
+
     <color name="widget_text_primary">#0F172A</color>
-    <color name="widget_text_secondary">#64748B</color>
-    <color name="widget_download">#0284C7</color>
-    <color name="widget_upload">#059669</color>
+    <color name="widget_text_secondary">#475569</color>
+    <color name="widget_text_muted">#64748B</color>
+    <color name="widget_download">#059669</color>
+    <color name="widget_upload">#0284C7</color>
+    <color name="widget_status_on">#059669</color>
+    <color name="widget_status_wait">#D97706</color>
+    <color name="widget_status_off">#64748B</color>
+
+    <color name="widget_power_off_start">#FFFFFF</color>
+    <color name="widget_power_off_end">#E2E8F0</color>
+    <color name="widget_power_off_halo">#3364748B</color>
+    <color name="widget_power_off_icon">#334155</color>
+
+    <color name="widget_power_on_start">#10B981</color>
+    <color name="widget_power_on_end">#059669</color>
+    <color name="widget_power_on_halo">#6610B981</color>
+
+    <color name="widget_power_wait_start">#F59E0B</color>
+    <color name="widget_power_wait_end">#D97706</color>
+    <color name="widget_power_wait_halo">#66F59E0B</color>
 </resources>

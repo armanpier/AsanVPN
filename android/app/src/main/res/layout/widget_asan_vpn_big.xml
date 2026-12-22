@@ -3,190 +3,268 @@
     android:id="@+id/widget_big_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_bg_card"
+    android:layoutDirection="ltr"
     android:orientation="vertical"
-    android:paddingLeft="14dp"
-    android:paddingTop="12dp"
-    android:paddingRight="14dp"
-    android:paddingBottom="12dp">
+    android:padding="@dimen/widget_outer_padding">
 
-    <!-- Top row: Status pill + Brand & Server -->
+    <!-- Full-box frosted glass card: big power button + spacious full-height DL/UL stat cards -->
     <LinearLayout
+        android:id="@+id/widget_big_card"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:layout_height="match_parent"
+        android:background="@drawable/widget_bg_card_light"
+        android:orientation="vertical"
+        android:paddingLeft="14dp"
+        android:paddingTop="12dp"
+        android:paddingRight="13dp"
+        android:paddingBottom="12dp">
 
+        <!-- Top Row: Brand + status pill + server remark + large 58dp power button -->
         <LinearLayout
-            android:layout_width="wrap_content"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="@drawable/widget_pill_bg"
             android:gravity="center_vertical"
-            android:orientation="horizontal"
-            android:paddingLeft="9dp"
-            android:paddingTop="4dp"
-            android:paddingRight="9dp"
-            android:paddingBottom="4dp">
-
-            <ImageView
-                android:id="@+id/widget_big_dot"
-                android:layout_width="7dp"
-                android:layout_height="7dp"
-                android:background="@drawable/widget_dot_off"
-                android:contentDescription="@null" />
-
-            <TextView
-                android:id="@+id/widget_big_status"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="5dp"
-                android:maxLines="1"
-                android:text="اتصال قطع است"
-                android:textColor="@color/widget_text_secondary"
-                android:textSize="11sp"
-                android:textStyle="bold" />
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="10dp"
-            android:layout_weight="1"
-            android:gravity="end"
-            android:orientation="vertical">
-
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:maxLines="1"
-                android:text="آسان وی‌پی‌ان"
-                android:textColor="@color/widget_text_primary"
-                android:textSize="13.5sp"
-                android:textStyle="bold" />
-
-            <TextView
-                android:id="@+id/widget_big_server"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:ellipsize="end"
-                android:maxLines="1"
-                android:text="سرور هوشمند"
-                android:textColor="@color/widget_text_secondary"
-                android:textSize="10.5sp" />
-        </LinearLayout>
-    </LinearLayout>
-
-    <!-- Bottom row: Power button + Live Download/Upload Speed & Traffic -->
-    <LinearLayout
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_marginTop="10dp"
-        android:layout_weight="1"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
-
-        <ImageButton
-            android:id="@+id/widget_big_toggle"
-            android:layout_width="56dp"
-            android:layout_height="56dp"
-            android:background="@drawable/widget_btn_off"
-            android:contentDescription="روشن یا خاموش کردن وی‌پی‌ان"
-            android:padding="13dp"
-            android:scaleType="fitCenter"
-            android:src="@drawable/ic_widget_power"
-            android:tint="#475569" />
-
-        <LinearLayout
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="12dp"
-            android:layout_weight="1"
-            android:baselineAligned="false"
             android:orientation="horizontal">
 
-            <!-- Download Speed & Total -->
             <LinearLayout
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
-                android:layout_marginEnd="6dp"
+                android:layout_marginEnd="12dp"
                 android:layout_weight="1"
-                android:background="@drawable/widget_pill_bg"
-                android:gravity="end"
-                android:orientation="vertical"
-                android:paddingLeft="10dp"
-                android:paddingTop="6dp"
-                android:paddingRight="10dp"
-                android:paddingBottom="6dp">
+                android:gravity="start"
+                android:orientation="vertical">
 
-                <TextView
+                <LinearLayout
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="↓ دریافت"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/widget_big_brand"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:ellipsize="end"
+                        android:letterSpacing="0.04"
+                        android:maxLines="1"
+                        android:text="ASAN VPN"
+                        android:textColor="@color/widget_text_primary"
+                        android:textDirection="ltr"
+                        android:textSize="16.5sp"
+                        android:textStyle="bold" />
+
+                    <LinearLayout
+                        android:id="@+id/widget_big_status_pill"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="9dp"
+                        android:background="@drawable/widget_pill_bg_light"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:paddingLeft="9dp"
+                        android:paddingTop="3.5dp"
+                        android:paddingRight="9dp"
+                        android:paddingBottom="3.5dp">
+
+                        <ImageView
+                            android:id="@+id/widget_big_dot"
+                            android:layout_width="7dp"
+                            android:layout_height="7dp"
+                            android:background="@drawable/widget_dot_off"
+                            android:contentDescription="@null" />
+
+                        <TextView
+                            android:id="@+id/widget_big_status"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="5dp"
+                            android:ellipsize="end"
+                            android:maxLines="1"
+                            android:text="قطع"
+                            android:textColor="@color/widget_status_off"
+                            android:textSize="11sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <TextView
+                    android:id="@+id/widget_big_server"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:ellipsize="end"
+                    android:maxLines="1"
+                    android:text="سرور هوشمند"
                     android:textColor="@color/widget_text_secondary"
-                    android:textSize="10sp"
-                    android:textStyle="bold" />
+                    android:textSize="13sp" />
+            </LinearLayout>
+
+            <ImageButton
+                android:id="@+id/widget_big_toggle"
+                android:layout_width="60dp"
+                android:layout_height="60dp"
+                android:background="@drawable/widget_btn_off"
+                android:contentDescription="Toggle ASAN VPN"
+                android:padding="17dp"
+                android:scaleType="centerInside"
+                android:src="@drawable/ic_widget_power"
+                android:tint="@color/widget_power_off_icon" />
+        </LinearLayout>
+
+        <!-- Bottom Row: weight=1 stretches both frosted stat cards to fill the full lower area -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="10dp"
+            android:layout_weight="1"
+            android:baselineAligned="false"
+            android:layoutDirection="ltr"
+            android:orientation="horizontal">
+
+            <!-- Download Stat Card -->
+            <LinearLayout
+                android:id="@+id/widget_big_down_card"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginEnd="5dp"
+                android:layout_weight="1"
+                android:background="@drawable/widget_pill_bg_light"
+                android:gravity="center_vertical|start"
+                android:layoutDirection="ltr"
+                android:orientation="vertical"
+                android:paddingLeft="13dp"
+                android:paddingTop="6dp"
+                android:paddingRight="13dp"
+                android:paddingBottom="6dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:layoutDirection="ltr"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/widget_big_down_arrow"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="↓"
+                        android:textColor="@color/widget_download"
+                        android:textDirection="ltr"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/widget_big_down_label"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="4dp"
+                        android:text="Download"
+                        android:textColor="@color/widget_text_muted"
+                        android:textDirection="ltr"
+                        android:textSize="10.5sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
 
                 <TextView
                     android:id="@+id/widget_big_down_speed"
-                    android:layout_width="wrap_content"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="1dp"
+                    android:layout_marginTop="2dp"
+                    android:ellipsize="end"
+                    android:fontFeatureSettings="tnum"
                     android:maxLines="1"
                     android:text="0 B/s"
-                    android:textColor="@color/widget_download"
-                    android:textSize="12.5sp"
+                    android:textColor="@color/widget_text_primary"
+                    android:textDirection="ltr"
+                    android:textSize="17sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/widget_big_down_total"
-                    android:layout_width="wrap_content"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:ellipsize="end"
+                    android:fontFeatureSettings="tnum"
                     android:maxLines="1"
                     android:text="0 B"
                     android:textColor="@color/widget_text_secondary"
-                    android:textSize="9.5sp" />
+                    android:textDirection="ltr"
+                    android:textSize="11.5sp" />
             </LinearLayout>
 
-            <!-- Upload Speed & Total -->
+            <!-- Upload Stat Card -->
             <LinearLayout
+                android:id="@+id/widget_big_up_card"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="match_parent"
+                android:layout_marginStart="5dp"
                 android:layout_weight="1"
-                android:background="@drawable/widget_pill_bg"
-                android:gravity="end"
+                android:background="@drawable/widget_pill_bg_light"
+                android:gravity="center_vertical|start"
+                android:layoutDirection="ltr"
                 android:orientation="vertical"
-                android:paddingLeft="10dp"
+                android:paddingLeft="13dp"
                 android:paddingTop="6dp"
-                android:paddingRight="10dp"
+                android:paddingRight="13dp"
                 android:paddingBottom="6dp">
 
-                <TextView
-                    android:layout_width="wrap_content"
+                <LinearLayout
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="↑ ارسال"
-                    android:textColor="@color/widget_text_secondary"
-                    android:textSize="10sp"
-                    android:textStyle="bold" />
+                    android:gravity="center_vertical"
+                    android:layoutDirection="ltr"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/widget_big_up_arrow"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:text="↑"
+                        android:textColor="@color/widget_upload"
+                        android:textDirection="ltr"
+                        android:textSize="11.5sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/widget_big_up_label"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="4dp"
+                        android:text="Upload"
+                        android:textColor="@color/widget_text_muted"
+                        android:textDirection="ltr"
+                        android:textSize="10.5sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
 
                 <TextView
                     android:id="@+id/widget_big_up_speed"
-                    android:layout_width="wrap_content"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_marginTop="1dp"
+                    android:layout_marginTop="2dp"
+                    android:ellipsize="end"
+                    android:fontFeatureSettings="tnum"
                     android:maxLines="1"
                     android:text="0 B/s"
-                    android:textColor="@color/widget_upload"
-                    android:textSize="12.5sp"
+                    android:textColor="@color/widget_text_primary"
+                    android:textDirection="ltr"
+                    android:textSize="17sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/widget_big_up_total"
-                    android:layout_width="wrap_content"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:layout_marginTop="1dp"
+                    android:ellipsize="end"
+                    android:fontFeatureSettings="tnum"
                     android:maxLines="1"
                     android:text="0 B"
                     android:textColor="@color/widget_text_secondary"
-                    android:textSize="9.5sp" />
+                    android:textDirection="ltr"
+                    android:textSize="11.5sp" />
             </LinearLayout>
         </LinearLayout>
     </LinearLayout>

@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">آسان وی‌پی‌ان</string>
+    <string name="app_name">ASAN VPN</string>
     
     <!-- PIN Screen -->
     <string name="pin_title">کد ۴ رقمی خود را وارد کنید</string>
@@ -31,10 +31,10 @@
     <string name="expired_button">تماس تلفنی با پشتیبانی</string>
     
     <!-- Notifications -->
-    <string name="notification_title">آسان وی‌پی‌ان فعال است</string>
+    <string name="notification_title">ASAN VPN فعال است</string>
     <string name="notification_content">اینترنت گوشی شما محافظت شده و امن است</string>
 
     <!-- Mobile Home Screen Widgets -->
-    <string name="widget_small_label">آسان وی‌پی‌ان (کوچک)</string>
-    <string name="widget_big_label">آسان وی‌پی‌ان (کامل + سرعت)</string>
+    <string name="widget_small_label">ASAN VPN (Small)</string>
+    <string name="widget_big_label">ASAN VPN (Speed + Traffic)</string>
 </resources>

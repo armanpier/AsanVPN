@@ -1,6 +1,44 @@
 <?xml version="1.0" encoding="utf-8"?>
-<shape xmlns:android="http://schemas.android.com/apk/res/android"
-    android:shape="oval">
-    <solid android:color="#E2E8F0" />
-    <stroke android:width="2dp" android:color="#FFFFFF" />
-</shape>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Subtle neutral outer halo -->
+    <item>
+        <shape android:shape="oval">
+            <gradient
+                android:centerColor="#1464748B"
+                android:endColor="#0064748B"
+                android:gradientRadius="32dp"
+                android:startColor="@color/widget_power_off_halo"
+                android:type="radial" />
+        </shape>
+    </item>
+    <!-- Subtle crisp outer rim -->
+    <item
+        android:bottom="4dp"
+        android:left="4dp"
+        android:right="4dp"
+        android:top="4dp">
+        <shape android:shape="oval">
+            <solid android:color="@android:color/transparent" />
+            <stroke
+                android:width="1.2dp"
+                android:color="@color/widget_glass_pill_stroke" />
+        </shape>
+    </item>
+    <!-- Tactile glass disc -->
+    <item
+        android:bottom="7dp"
+        android:left="7dp"
+        android:right="7dp"
+        android:top="7dp">
+        <shape android:shape="oval">
+            <gradient
+                android:angle="270"
+                android:endColor="@color/widget_power_off_end"
+                android:startColor="@color/widget_power_off_start"
+                android:type="linear" />
+            <stroke
+                android:width="1dp"
+                android:color="@color/widget_glass_rim_inner" />
+        </shape>
+    </item>
+</layer-list>

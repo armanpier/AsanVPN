@@ -256,15 +256,15 @@ class AsanVpnService : VpnService() {
         if (!com.asanvpn.app.BuildConfig.IS_TV_EDITION) {
             serviceScope.launch {
                 tunnelStatusState.collect { st ->
+                    if (st == ConnectionState.DISCONNECTED) {
+                        com.asanvpn.app.widget.AsanVpnWidgetUpdater.resetTrafficCounters()
+                    }
                     runCatching {
                         com.asanvpn.app.widget.AsanVpnWidgetUpdater.updateAll(
                             this@AsanVpnService,
                             st,
                             currentServerRemarkFlow.value
                         )
-                    }
-                    if (st == ConnectionState.DISCONNECTED) {
-                        com.asanvpn.app.widget.AsanVpnWidgetUpdater.resetTrafficCounters()
                     }
                 }
             }
@@ -734,7 +734,7 @@ class AsanVpnService : VpnService() {
     private fun buildAndEstablishVpnInterface(): ParcelFileDescriptor? {
         val useFamilySafe = prefs.isFamilySafeEnabled
         val builder = Builder()
-            .setSession("آسان وی‌پی‌ان")
+            .setSession("ASAN VPN")
             .setMtu(1280)
             .addAddress("172.19.0.1", 30)
             .addDnsServer(if (useFamilySafe) "1.1.1.3" else "1.1.1.1")
@@ -1698,6 +1698,9 @@ class AsanVpnService : VpnService() {
             var consecutiveFails = 0
             var xuiHighLatencyStreak = 0
             var lastDownlinkBytes = 0L
+            val serviceUid = android.os.Process.myUid()
+            val baseUidRx = android.net.TrafficStats.getUidRxBytes(serviceUid).coerceAtLeast(0L)
+            val baseUidTx = android.net.TrafficStats.getUidTxBytes(serviceUid).coerceAtLeast(0L)
             var lastCheckTime = System.currentTimeMillis()
             var lastPsiphonCheckTime = System.currentTimeMillis()
             var psiphonHealthFailures = 0
@@ -1756,14 +1759,23 @@ class AsanVpnService : VpnService() {
                     }
                     if (stats != null) {
                         lastDownlinkBytes = stats.downlinkBytes
-                        if (!com.asanvpn.app.BuildConfig.IS_TV_EDITION) {
-                            runCatching {
-                                com.asanvpn.app.widget.AsanVpnWidgetUpdater.updateTraffic(
-                                    this@AsanVpnService,
-                                    stats.downlinkBytes,
-                                    stats.uplinkBytes
-                                )
-                            }
+                    }
+                    val (widgetDownBytes, widgetUpBytes) = if (stats != null && (stats.downlinkBytes > 0L || stats.uplinkBytes > 0L)) {
+                        stats.downlinkBytes to stats.uplinkBytes
+                    } else {
+                        val uidRx = android.net.TrafficStats.getUidRxBytes(serviceUid).coerceAtLeast(0L)
+                        val uidTx = android.net.TrafficStats.getUidTxBytes(serviceUid).coerceAtLeast(0L)
+                        (uidRx - baseUidRx).coerceAtLeast(0L) to (uidTx - baseUidTx).coerceAtLeast(0L)
+                    }
+                    if (!com.asanvpn.app.BuildConfig.IS_TV_EDITION &&
+                        com.asanvpn.app.widget.AsanVpnWidgetUpdater.hasActiveWidgets(this@AsanVpnService)
+                    ) {
+                        runCatching {
+                            com.asanvpn.app.widget.AsanVpnWidgetUpdater.updateTraffic(
+                                this@AsanVpnService,
+                                widgetDownBytes,
+                                widgetUpBytes
+                            )
                         }
                     }
 
@@ -2454,7 +2466,7 @@ class AsanVpnService : VpnService() {
             }
             val pendingIntent = PendingIntent.getActivity(this, 1, openAppIntent, piFlags)
             val notification = NotificationCompat.Builder(this, NOTIFICATION_CHANNEL_ID)
-                .setContentTitle("آسان وی‌پی‌ان قطع شد")
+                .setContentTitle("ASAN VPN قطع شد")
                 .setContentText(message)
                 .setStyle(NotificationCompat.BigTextStyle().bigText(message))
                 .setSmallIcon(android.R.drawable.ic_dialog_alert)
@@ -2474,7 +2486,7 @@ class AsanVpnService : VpnService() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 NOTIFICATION_CHANNEL_ID,
-                "وضعیت اتصال آسان وی‌پی‌ان",
+                "وضعیت اتصال ASAN VPN",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
                 description = "نمایش وضعیت روشن بودن اینترنت امن"
@@ -2505,7 +2517,7 @@ class AsanVpnService : VpnService() {
         )
 
         val remark = serverRemark ?: prefs.selectedServerRemark
-        val title = if (isRecoveringState) "آسان وی‌پی‌ان (در حال بازیابی اتصال...)" else "آسان وی‌پی‌ان روشن است"
+        val title = if (isRecoveringState) "ASAN VPN (در حال بازیابی اتصال...)" else "ASAN VPN روشن است"
         val content = when {
             isRecoveringState && remark.isNotBlank() -> "تلاش خودکار برای اتصال مجدد به: $remark"
             isRecoveringState -> "بررسی و بازیابی خودکار مسیر امن..."

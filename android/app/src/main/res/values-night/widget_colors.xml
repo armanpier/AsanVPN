@@ -1,7 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Obsidian Smoked Glass (Night) — Gemini Neon High Spec -->
+    <color name="widget_glass_fill_start">#DB0B1120</color>
+    <color name="widget_glass_fill_end">#B8131C2E</color>
+    <color name="widget_glass_sheen_top">#2EFFFFFF</color>
+    <color name="widget_glass_rim_inner">#2EFFFFFF</color>
+    <color name="widget_glass_border_outer">#66020617</color>
+    <color name="widget_glass_pill_fill">#521E293B</color>
+    <color name="widget_glass_pill_stroke">#24FFFFFF</color>
+
     <color name="widget_text_primary">#F8FAFC</color>
     <color name="widget_text_secondary">#94A3B8</color>
-    <color name="widget_download">#38BDF8</color>
-    <color name="widget_upload">#34D399</color>
+    <color name="widget_text_muted">#64748B</color>
+    <color name="widget_download">#34D399</color>
+    <color name="widget_upload">#38BDF8</color>
+    <color name="widget_status_on">#34D399</color>
+    <color name="widget_status_wait">#FBBF24</color>
+    <color name="widget_status_off">#94A3B8</color>
+
+    <color name="widget_power_off_start">#334155</color>
+    <color name="widget_power_off_end">#1E293B</color>
+    <color name="widget_power_off_halo">#3394A3B8</color>
+    <color name="widget_power_off_icon">#E2E8F0</color>
+
+    <color name="widget_power_on_start">#10B981</color>
+    <color name="widget_power_on_end">#059669</color>
+    <color name="widget_power_on_halo">#7310B981</color>
+
+    <color name="widget_power_wait_start">#F59E0B</color>
+    <color name="widget_power_wait_end">#D97706</color>
+    <color name="widget_power_wait_halo">#73F59E0B</color>
 </resources>

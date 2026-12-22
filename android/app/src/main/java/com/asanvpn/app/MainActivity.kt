@@ -196,6 +196,9 @@ class MainActivity : ComponentActivity() {
         currentServerRemark = prefs.selectedServerRemark
         currentServerPing = prefs.selectedServerPing
         isDarkMode = prefs.isDarkMode
+        if (!BuildConfig.IS_TV_EDITION) {
+            runCatching { com.asanvpn.app.widget.AsanVpnWidgetUpdater.updateAll(this) }
+        }
         isAutoServerModeState = prefs.isAutoServerMode
         isEconomyModeState = prefs.isEconomyMode && prefs.isAutoServerMode
         if (isTvMode()) {
@@ -458,6 +461,9 @@ class MainActivity : ComponentActivity() {
                             onToggleTheme = {
                                 isDarkMode = !isDarkMode
                                 prefs.isDarkMode = isDarkMode
+                                if (!BuildConfig.IS_TV_EDITION) {
+                                    runCatching { com.asanvpn.app.widget.AsanVpnWidgetUpdater.updateAll(this@MainActivity) }
+                                }
                             },
                             onCheckUpdate = {
                                 triggerCheckForUpdate(manual = true)
@@ -801,6 +807,9 @@ class MainActivity : ComponentActivity() {
                             onToggleTheme = {
                                 isDarkMode = !isDarkMode
                                 prefs.isDarkMode = isDarkMode
+                                if (!BuildConfig.IS_TV_EDITION) {
+                                    runCatching { com.asanvpn.app.widget.AsanVpnWidgetUpdater.updateAll(this@MainActivity) }
+                                }
                             },
                             onToggleConnect = {
                                 handleToggleConnect()
@@ -2665,6 +2674,15 @@ class MainActivity : ComponentActivity() {
                     uploadTrafficState = formatBytes(currentTx)
                     downloadSpeedState = if (speedRx > 256) "↓ ${formatSpeed(speedRx)}" else ""
                     uploadSpeedState = if (speedTx > 256) "↑ ${formatSpeed(speedTx)}" else ""
+                }
+                if (!BuildConfig.IS_TV_EDITION) {
+                    runCatching {
+                        com.asanvpn.app.widget.AsanVpnWidgetUpdater.updateTraffic(
+                            this@MainActivity,
+                            currentRx,
+                            currentTx
+                        )
+                    }
                 }
 
                 lastRx = currentRx
