@@ -88,6 +88,8 @@ def test_ios_portal_html_contains_only_verified_three_apps():
     # Excluded / delisted / wrong IDs MUST NOT appear
     for bad in ("id6448898396", "id6477125270", "id6504287615", "id6476628950", "streisand://", "shadowrocket://"):
         assert bad not in html
+    assert "hiddify://import/${subUrl}#AsanVPN" in html
+    assert "hiddify://import/${encodeURIComponent" not in html
     assert "history.replaceState" in html
     assert "btn-install-pwa" in html
     assert "manifest.webmanifest" in html

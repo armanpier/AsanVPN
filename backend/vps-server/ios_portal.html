@@ -803,7 +803,8 @@
           desc: 'انتخاب خودکار سریع‌ترین سرور • متن‌باز و بدون تبلیغات',
           color: 'linear-gradient(135deg, #2563EB, #06B6D4)',
           storeUrl: 'https://apps.apple.com/us/app/hiddify-proxy-vpn/id6596777532',
-          deepLink: (subUrl) => `hiddify://import/${encodeURIComponent(subUrl)}#AsanVPN`,
+          // Hiddify import/ expects raw un-encoded https:// URL in path (percent-encoding triggers "No host specified in URI")
+          deepLink: (subUrl) => `hiddify://import/${subUrl}#AsanVPN`,
           svg: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 10-12h-7l0-8z"/></svg>'
         },
         {
