@@ -118,6 +118,23 @@ DEFAULT_INITIAL_PANELS = [
         "goguardServiceLabels": {"4": "Full"},
         "userCount": 0,
         "createdAt": 1797279000
+    },
+    {
+        "id": "panel_rebecca_default",
+        "name": "ربکا (Rebecca PRO)",
+        "type": "rebecca",
+        "authType": "apiKey",
+        "url": "https://ultra.starzio.ir",
+        "apiKey": "rk_e4kUeGh9WRTuKKh9InkPdIaG95xkIB2BLuK5QA1fHcA",
+        "subBaseUrl": "https://ultra.starzio.ir",
+        "autoSync": True,
+        "priority": 2,
+        "normalEnabled": True,
+        "vipEnabled": True,
+        "unlimitedEnabled": False,
+        "serviceId": 1,
+        "userCount": 0,
+        "createdAt": 1797932000
     }
 ]
 
@@ -157,7 +174,10 @@ def resolve_panel_for_sub_url(url: str, panels: list):
             return pid, p.get("name", ""), prio_map.get(pid, int(p.get("priority", 1)))
 
     # Comprehensive fallback heuristics for all known domains
-    if any(k in url_lower for k in ["gridpointgo.com", "solidlayerco.com", "hyperlinklt.com", "hyperlinkbt.com", "solidlayer"]):
+    if any(k in url_lower for k in ["starzio.ir", "rebecca"]):
+        pid = "panel_rebecca_default"
+        return pid, name_map.get(pid, "ربکا (Rebecca PRO)"), prio_map.get(pid, 2)
+    elif any(k in url_lower for k in ["gridpointgo.com", "solidlayerco.com", "hyperlinklt.com", "hyperlinkbt.com", "solidlayer"]):
         pid = "panel_solidlayer_default"
         return pid, name_map.get(pid, "سولیدلیر (SolidLayer Full)"), prio_map.get(pid, 2)
     elif any(k in url_lower for k in ["bertly.top", "erfjab.com", "goguard", "fadaei.top", "sudopen.org"]):
@@ -2531,6 +2551,241 @@ def sync_goguard_user(panel, user_data, safe_name, pin, traffic_total_bytes, exp
 
     return (sub_url, matched_uname, used_traffic)
 
+
+def get_rebecca_auth_headers(panel: dict) -> dict:
+    """Build Authorization Bearer headers for Rebecca panel API keys (rk_...) or JWT tokens."""
+    token = str(panel.get("apiKey") or "").strip()
+    if not token:
+        p_url = normalize_panel_url(panel.get("url") or "")
+        p_user = str(panel.get("username") or "").strip()
+        p_pass = str(panel.get("password") or "").strip()
+        if p_url and p_user and p_pass:
+            token = get_panel_jwt_token(p_url, p_user, p_pass)
+    if not token:
+        return {}
+    return {
+        "Authorization": f"Bearer {token}",
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AsanVPN/1.0",
+    }
+
+
+def fetch_rebecca_services(panel: dict, raise_on_error: bool = False) -> list:
+    """Fetch services from Rebecca via GET /api/v2/services?limit=none (no /api/services route exists)."""
+    base_url = normalize_panel_url(panel.get("url") or "")
+    headers = get_rebecca_auth_headers(panel)
+    if not base_url or not headers:
+        if raise_on_error:
+            raise RuntimeError("Missing Rebecca URL or API key")
+        return []
+    try:
+        req = urllib.request.Request(f"{base_url}/api/v2/services?limit=none", headers=headers)
+        with urllib.request.urlopen(req, timeout=10, context=INSECURE_SSL_CTX) as res:
+            data = json.loads(res.read().decode("utf-8"))
+            svcs = data.get("services") if isinstance(data, dict) else (data if isinstance(data, list) else [])
+            return [s for s in (svcs or []) if isinstance(s, dict) and safe_int(s.get("id")) > 0]
+    except Exception as e:
+        if raise_on_error:
+            raise
+        logging.warning(f"[Rebecca] Error fetching services from {base_url}: {e}")
+        return []
+
+
+def resolve_rebecca_service_id(panel: dict) -> int:
+    explicit = safe_int(panel.get("serviceId"), 0)
+    if explicit > 0:
+        return explicit
+    svcs = fetch_rebecca_services(panel)
+    if svcs:
+        return safe_int(svcs[0].get("id"), 1)
+    return 1
+
+
+def fetch_rebecca_remote_users(panel: dict, raise_on_error: bool = False) -> list:
+    """Paginates Rebecca GET /api/users?offset={offset}&limit=100."""
+    base_url = normalize_panel_url(panel.get("url") or "")
+    sub_base = normalize_panel_url(panel.get("subBaseUrl") or base_url)
+    headers = get_rebecca_auth_headers(panel)
+    if not base_url or not headers:
+        if raise_on_error:
+            raise RuntimeError("Missing Rebecca URL or API key")
+        return []
+    out = []
+    offset = 0
+    while offset < 5000:
+        url = f"{base_url}/api/users?offset={offset}&limit=100"
+        try:
+            req = urllib.request.Request(url, headers=headers)
+            with urllib.request.urlopen(req, timeout=10, context=INSECURE_SSL_CTX) as res:
+                if res.status != 200:
+                    raise RuntimeError(f"Rebecca HTTP {res.status}")
+                payload = json.loads(res.read().decode("utf-8"))
+                users_l = payload.get("users") if isinstance(payload, dict) else []
+                if not isinstance(users_l, list) or not users_l:
+                    break
+                for it in users_l:
+                    if not isinstance(it, dict):
+                        continue
+                    uname = str(it.get("username") or "").strip()
+                    if not uname:
+                        continue
+                    s_url = str(it.get("subscription_url") or "").strip()
+                    if s_url and s_url.startswith("/") and sub_base:
+                        s_url = sub_base.rstrip("/") + s_url
+                    st = str(it.get("status") or "active").strip().lower()
+                    out.append({
+                        "id": it.get("id"),
+                        "name": uname,
+                        "username": uname,
+                        "subUrl": s_url,
+                        "subscription_url": s_url,
+                        "data_limit": max(0, safe_int(it.get("data_limit"), 0)),
+                        "used_traffic": max(0, safe_int(it.get("used_traffic"), 0)),
+                        "expire": pqs.parse_epoch_seconds(it.get("expire")),
+                        "note": str(it.get("note") or ""),
+                        "status": st,
+                        "enabled": st == "active",
+                        "service_id": it.get("service_id"),
+                        "panelType": "rebecca",
+                    })
+                if len(users_l) < 100:
+                    break
+                offset += 100
+        except Exception as e:
+            if raise_on_error:
+                raise
+            logging.warning(f"[Rebecca] Error fetching users from {base_url}: {e}")
+            break
+    return out
+
+
+def sync_rebecca_user(panel, user_data, safe_name, pin, traffic_total_bytes, expire_ts, allow_create: bool = False, force_disable: bool = False):
+    """
+    Syncs a user to Rebecca panel using Bearer API key (rk_...) or admin JWT.
+    - Existing user: PUT /api/user/{username} (partial update)
+    - New user (only if allow_create=True): POST /api/user with required service_id
+    - force_disable=True disables status in-place without deleting.
+    """
+    base_url = normalize_panel_url(panel.get("url") or "")
+    sub_base = normalize_panel_url(panel.get("subBaseUrl") or base_url)
+    headers = get_rebecca_auth_headers(panel)
+    if not base_url or not headers:
+        return ("", safe_name, 0)
+
+    r_pid = panel.get("id") or "panel_rebecca_default"
+    mappings = user_data.get("remote_panel_mappings") if isinstance(user_data.get("remote_panel_mappings"), dict) else {}
+    disabled_maps = user_data.get("disabled_panel_mappings") if isinstance(user_data.get("disabled_panel_mappings"), dict) else {}
+
+    cand_names = []
+    for src_map in (mappings, disabled_maps):
+        ent = src_map.get(r_pid) if isinstance(src_map.get(r_pid), dict) else None
+        if ent and ent.get("username"):
+            mu = str(ent["username"]).strip()
+            if mu and mu not in cand_names and not pqs.is_conflicting_pin_username(mu, pin):
+                cand_names.append(mu)
+    for c in (safe_name, f"u_{pin}" if pin else "", f"user_{pin}" if pin else ""):
+        if c and c not in cand_names and not pqs.is_conflicting_pin_username(c, pin):
+            cand_names.append(c)
+
+    existing_item = None
+    for cand in cand_names:
+        try:
+            req_get = urllib.request.Request(f"{base_url}/api/user/{urllib.parse.quote(cand)}", headers=headers)
+            with urllib.request.urlopen(req_get, timeout=8, context=INSECURE_SSL_CTX) as res_get:
+                if res_get.status == 200:
+                    existing_item = json.loads(res_get.read().decode("utf-8"))
+                    break
+        except urllib.error.HTTPError as he:
+            if he.code == 404:
+                continue
+            logging.warning(f"[Rebecca] GET user {cand} error: {he}")
+        except Exception as e:
+            logging.warning(f"[Rebecca] GET user {cand} error: {e}")
+
+    def _extract_sub(obj: dict) -> str:
+        s = str(obj.get("subscription_url") or "").strip()
+        if s and s.startswith("/") and sub_base:
+            s = sub_base.rstrip("/") + s
+        return s
+
+    db_total = safe_int(user_data.get("traffic_total_bytes"), 0)
+    db_rem = user_data.get("traffic_remaining_bytes")
+    is_unlimited = (
+        _normalize_subscription_tier(user_data) == "unlimited"
+        or db_total <= 0
+        or (db_rem is not None and int(db_rem) < 0)
+    )
+    rem_target = max(0, int(db_rem)) if (not is_unlimited and db_rem is not None) else max(0, safe_int(traffic_total_bytes, 0))
+    now_ts = int(time.time())
+    is_expired_ts = bool(expire_ts and int(expire_ts) > 0 and int(expire_ts) <= now_ts)
+    eff_expire = int(expire_ts) if (expire_ts and int(expire_ts) > 0) else None
+    note_val = f"AsanVPN:{pin}" if pin else "AsanVPN"
+
+    if existing_item and isinstance(existing_item, dict):
+        matched_uname = str(existing_item.get("username") or cand_names[0]).strip()
+        used_traffic = max(0, safe_int(existing_item.get("used_traffic"), 0))
+        sub_url = _extract_sub(existing_item)
+        if force_disable:
+            put_body = {"status": "disabled"}
+        else:
+            eff_limit = 0 if is_unlimited else pqs.compute_panel_target_limit(used_traffic, rem_target, False)
+            eff_active = bool(user_data.get("active", True)) and (not is_expired_ts) and (is_unlimited or rem_target > 0)
+            put_body = {
+                "status": "active" if eff_active else "disabled",
+                "data_limit": eff_limit,
+                "expire": eff_expire,
+                "note": note_val,
+            }
+        try:
+            req_put = urllib.request.Request(
+                f"{base_url}/api/user/{urllib.parse.quote(matched_uname)}",
+                data=json.dumps(put_body).encode("utf-8"),
+                headers=headers,
+                method="PUT",
+            )
+            with urllib.request.urlopen(req_put, timeout=8, context=INSECURE_SSL_CTX) as res_put:
+                if res_put.status == 200:
+                    updated_obj = json.loads(res_put.read().decode("utf-8"))
+                    sub_url = _extract_sub(updated_obj) or sub_url
+                    used_traffic = max(used_traffic, safe_int(updated_obj.get("used_traffic"), 0))
+        except Exception as pe:
+            logging.warning(f"[Rebecca] PUT user {matched_uname} error: {pe}")
+        return (sub_url, matched_uname, used_traffic)
+
+    if force_disable or not allow_create:
+        return ("", "", 0)
+
+    service_id = resolve_rebecca_service_id(panel)
+    eff_limit = 0 if is_unlimited else pqs.compute_panel_target_limit(0, rem_target, False)
+    eff_active = bool(user_data.get("active", True)) and (not is_expired_ts) and (is_unlimited or rem_target > 0)
+    post_body = {
+        "username": safe_name,
+        "service_id": service_id,
+        "data_limit": eff_limit,
+        "data_limit_reset_strategy": "no_reset",
+        "expire": eff_expire,
+        "status": "active" if eff_active else "disabled",
+        "note": note_val,
+    }
+    try:
+        req_post = urllib.request.Request(
+            f"{base_url}/api/user",
+            data=json.dumps(post_body).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        with urllib.request.urlopen(req_post, timeout=10, context=INSECURE_SSL_CTX) as res_post:
+            if res_post.status in (200, 201):
+                cr_obj = json.loads(res_post.read().decode("utf-8"))
+                matched_uname = str(cr_obj.get("username") or safe_name).strip()
+                sub_url = _extract_sub(cr_obj)
+                logging.info(f"[Rebecca] Created user {matched_uname} (service_id={service_id}, limit={eff_limit})")
+                return (sub_url, matched_uname, 0)
+    except Exception as ce:
+        logging.warning(f"[Rebecca] POST create user {safe_name} error: {ce}")
+    return ("", safe_name, 0)
+
 def get_vip_panel_ids(panels: list) -> list:
     """Returns panel IDs explicitly enabled for VIP subscriptions in the dashboard."""
     if not isinstance(panels, list):
@@ -2726,6 +2981,8 @@ def sync_user_to_panels(user_data, target_panel_ids=None, allow_create: bool = F
                     sub_url, matched_u, used_tr = sync_pasarguard_user(p, user_data, safe_name, pin, total_bytes, expire_ts or None, allow_create=allow_create, force_disable=False)
                 elif p_type in ("goguard", "guard", "solidlayer"):
                     sub_url, matched_u, used_tr = sync_goguard_user(p, user_data, safe_name, pin, total_bytes, expire_ts or None, allow_create=allow_create, force_disable=False)
+                elif p_type == "rebecca":
+                    sub_url, matched_u, used_tr = sync_rebecca_user(p, user_data, safe_name, pin, total_bytes, expire_ts or None, allow_create=allow_create, force_disable=False)
                 elif p_type == "3xui":
                     xui_sub_id, xui_email = sync_3xui_sqlite(user_data, allow_create=allow_create, force_disable=False)
                     used_tr = get_3xui_used_bytes_for_user(user_data, primary_email=xui_email)
@@ -2793,6 +3050,8 @@ def sync_user_to_panels(user_data, target_panel_ids=None, allow_create: bool = F
                         d_sub, d_uname, _ = sync_pasarguard_user(p, user_data, safe_name, pin, total_bytes, expire_ts or None, allow_create=False, force_disable=True)
                     elif p_type in ("goguard", "guard", "solidlayer"):
                         d_sub, d_uname, _ = sync_goguard_user(p, user_data, safe_name, pin, total_bytes, expire_ts or None, allow_create=False, force_disable=True)
+                    elif p_type == "rebecca":
+                        d_sub, d_uname, _ = sync_rebecca_user(p, user_data, safe_name, pin, total_bytes, expire_ts or None, allow_create=False, force_disable=True)
                     elif p_type == "3xui":
                         d_sub_id, d_uname = sync_3xui_sqlite(user_data, allow_create=False, force_disable=True)
                         if d_sub_id:
@@ -2922,6 +3181,35 @@ def delete_user_from_panels(pin: str, user_data: dict = None):
                             logging.info(f"[{p.get('name')}] Deleted subscriptions for PIN {pin}: {del_chunk}")
             except Exception as ge:
                 logging.warning(f"Error deleting user from {p.get('name')}: {ge}")
+        elif p_type == "rebecca":
+            try:
+                rb_url = normalize_panel_url(p.get("url") or "")
+                rb_headers = get_rebecca_auth_headers(p)
+                if rb_url and rb_headers:
+                    del_targets = set()
+                    if mapped_u and not pqs.is_conflicting_pin_username(mapped_u, pin):
+                        del_targets.add(mapped_u)
+                    del_targets.add(f"user_{pin}")
+                    for ru in fetch_rebecca_remote_users(p):
+                        ru_name = str(ru.get("username") or "").strip()
+                        if ru_name and _matches_pin_account(ru_name, ru.get("note") or "", mapped_u):
+                            del_targets.add(ru_name)
+                    for uname in del_targets:
+                        try:
+                            req_del = urllib.request.Request(
+                                f"{rb_url}/api/user/{urllib.parse.quote(uname)}",
+                                headers=rb_headers,
+                                method="DELETE",
+                            )
+                            with urllib.request.urlopen(req_del, timeout=8, context=INSECURE_SSL_CTX):
+                                logging.info(f"[{p.get('name')}] Deleted Rebecca user {uname}")
+                        except urllib.error.HTTPError as he:
+                            if he.code != 404:
+                                logging.warning(f"[Rebecca] Delete {uname} HTTP {he.code}")
+                        except Exception:
+                            pass
+            except Exception as re_e:
+                logging.warning(f"Error deleting user from Rebecca {p.get('name')}: {re_e}")
 
     try:
         xui_db_path = XUI_DB_PATH
@@ -3298,6 +3586,30 @@ def fetch_all_panel_user_maps(panels: list) -> tuple:
                 panel_fetch_ok[pid] = True
             except Exception as gge:
                 logging.warning(f"[BackgroundSync] Failed reading Guard/SolidLayer panel {pid}: {gge}")
+                panel_maps[pid] = {}
+                panel_fetch_ok[pid] = False
+
+        elif ptype == "rebecca":
+            try:
+                rb_map = {}
+                for it in fetch_rebecca_remote_users(p, raise_on_error=True):
+                    uname = str(it.get("username") or "").strip()
+                    if not uname:
+                        continue
+                    rb_map[uname.lower()] = {
+                        "exists": True,
+                        "username": uname,
+                        "used": safe_int(it.get("used_traffic")),
+                        "limit": max(0, safe_int(it.get("data_limit"))),
+                        "expire": pqs.parse_epoch_seconds(it.get("expire")),
+                        "enabled": bool(it.get("enabled", True)),
+                        "note": str(it.get("note") or ""),
+                        "sub_url": str(it.get("subUrl") or ""),
+                    }
+                panel_maps[pid] = rb_map
+                panel_fetch_ok[pid] = True
+            except Exception as rbe:
+                logging.warning(f"[BackgroundSync] Failed reading Rebecca panel {pid}: {rbe}")
                 panel_maps[pid] = {}
                 panel_fetch_ok[pid] = False
 
@@ -5361,6 +5673,24 @@ class RequestHandler(BaseHTTPRequestHandler):
                                 "latency": elapsed,
                                 "message": f"اتصال موفق به پنل ({elapsed}ms - {g_total} اشتراک)"
                             })
+                    elif p_type == "rebecca":
+                        rb_panel = {"url": p_url, "apiKey": p_key, "username": p_user, "password": p_pass, "authType": p_auth}
+                        rb_headers = get_rebecca_auth_headers(rb_panel)
+                        if not rb_headers.get("Authorization"):
+                            return self.send_json(200, {"ok": False, "error": "کلید API پنل Rebecca (rk_...) یا نام کاربری/رمز الزامی است", "message": "خطا در احراز هویت پنل"})
+                        req = urllib.request.Request(f"{p_url.rstrip('/')}/api/users?offset=0&limit=1", headers=rb_headers)
+                        with urllib.request.urlopen(req, timeout=8, context=INSECURE_SSL_CTX) as res:
+                            elapsed = int((time.time() - start_t) * 1000)
+                            r_data = json.loads(res.read().decode("utf-8"))
+                            r_total = r_data.get("total", len(r_data.get("users", []))) if isinstance(r_data, dict) else 0
+                            svcs = fetch_rebecca_services(rb_panel)
+                            svc_txt = ", ".join(f"{s.get('name')} (#{s.get('id')})" for s in svcs[:3]) or "نامشخص"
+                            return self.send_json(200, {
+                                "ok": True,
+                                "latency": elapsed,
+                                "services": svcs,
+                                "message": f"اتصال موفق به پنل Rebecca ({elapsed}ms - {r_total} کاربر - سرویس: {svc_txt})"
+                            })
                     elif p_type == "3xui" or "3x" in p_type:
                         xui_db = "/etc/x-ui/x-ui.db"
                         if os.path.exists(xui_db):
@@ -5518,6 +5848,8 @@ class RequestHandler(BaseHTTPRequestHandler):
                                     })
                             elif "pasarguard" in p_type or "marzban" in p_type:
                                 rem_users = fetch_pasarguard_remote_users(p, raise_on_error=True)
+                            elif p_type == "rebecca":
+                                rem_users = fetch_rebecca_remote_users(p, raise_on_error=True)
                             elif "3x" in p_type or p_type == "3xui":
                                 xui_db_path = "/etc/x-ui/x-ui.db"
                                 if os.path.exists(xui_db_path):

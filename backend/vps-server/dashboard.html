@@ -467,7 +467,7 @@
       <div class="modal-header">
         <div class="min-w-0 pr-1">
           <h3 id="panel-modal-title" class="font-bold text-base sm:text-lg text-white truncate">افزودن پنل پروکسی جدید</h3>
-          <p class="text-[11px] sm:text-xs text-slate-400 mt-0.5 truncate">اتصال مستقیم به API پنل‌های PasarGuard, 3X-UI, GoGuard, SolidLayer, Marzban, Hiddify</p>
+          <p class="text-[11px] sm:text-xs text-slate-400 mt-0.5 truncate">اتصال مستقیم به API پنل‌های PasarGuard, 3X-UI, GoGuard, SolidLayer, Rebecca, Marzban, Hiddify</p>
         </div>
         <button onclick="closeModal('panel-modal')" type="button" class="text-slate-400 hover:text-white p-2 rounded-lg hover:bg-slate-800 transition shrink-0"><i class="fa-solid fa-xmark text-lg"></i></button>
       </div>
@@ -487,6 +487,7 @@
               <option value="3xui">3X-UI / X-UI (Sanaei)</option>
               <option value="goguard">گوگارد (GoGuard / Guard)</option>
               <option value="solidlayer">سولیدلیر (SolidLayer)</option>
+              <option value="rebecca">ربکا (Rebecca)</option>
               <option value="marzban">مرزبان (Marzban)</option>
               <option value="hiddify">هیدیفای (Hiddify)</option>
               <option value="container">کانتینر لینک‌های Xray (مخزن گیت‌هاب / ساب مستقیم / خام)</option>
@@ -2046,6 +2047,7 @@
           goguard: 'bg-rose-500/20 text-rose-300 border-rose-500/30',
           guard: 'bg-rose-500/20 text-rose-300 border-rose-500/30',
           solidlayer: 'bg-teal-500/20 text-teal-300 border-teal-500/30',
+          rebecca: 'bg-pink-500/20 text-pink-300 border-pink-500/30',
           marzban: 'bg-amber-500/20 text-amber-300 border-amber-500/30',
           hiddify: 'bg-cyan-500/20 text-cyan-300 border-cyan-500/30',
           container: 'bg-fuchsia-500/20 text-fuchsia-300 border-fuchsia-500/30'
@@ -2297,6 +2299,10 @@
           if (hintUrl) hintUrl.innerText = 'مثال: https://app.solidlayerco.com';
           if (hintKey) hintKey.innerText = 'مقدار API Key (X-API-Key) یا احراز هویت با نام کاربری و رمز';
           if (subBase) subBase.placeholder = 'https://link.gridpointgo.com';
+        } else if (type === 'rebecca') {
+          if (hintUrl) hintUrl.innerText = 'مثال: https://ultra.starzio.ir';
+          if (hintKey) hintKey.innerText = 'مقدار API Key پنل ربکا (شروع با rk_...) به صورت Bearer Token';
+          if (subBase) subBase.placeholder = 'https://ultra.starzio.ir';
         } else if (type === 'marzban') {
           if (hintUrl) hintUrl.innerText = 'مثال: https://my-marzban.example.com:8000';
           if (hintKey) hintKey.innerText = 'Bearer Access Token ادمین مرزبان';
