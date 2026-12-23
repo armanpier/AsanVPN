@@ -323,6 +323,87 @@ export default {
       });
     }
 
+    // iOS Smart Web App, Login & Subscription Proxy (Zero-KV, real-time VPS SSOT with ArvanEdge fallback)
+    const isIosAsset = (
+      path === '/ios' ||
+      path === '/ios/' ||
+      path === '/ios/manifest.webmanifest' ||
+      path === '/ios/icon.svg'
+    );
+    const isIosLogin = (path === '/api/v1/ios/login' && request.method === 'POST');
+    const isSubPath = (path.startsWith('/sub/') && (request.method === 'GET' || request.method === 'HEAD'));
+    if ((isIosAsset && (request.method === 'GET' || request.method === 'HEAD')) || isIosLogin || isSubPath) {
+      const reqIp = request.headers.get('CF-Connecting-IP') || request.headers.get('X-Forwarded-For') || '';
+      const cleanIp = reqIp.split(',')[0].trim();
+      const proxyHeaders = {
+        'User-Agent': request.headers.get('User-Agent') || 'AsanVPN-CF-Worker/1.0',
+        'X-Edge-Secret': 'asanvpn-edge-internal-secret-2026',
+        'X-From-Worker': '1'
+      };
+      if (cleanIp) {
+        proxyHeaders['CF-Connecting-IP'] = cleanIp;
+        proxyHeaders['X-Forwarded-For'] = cleanIp;
+      }
+      const reqCt = request.headers.get('Content-Type');
+      if (reqCt) proxyHeaders['Content-Type'] = reqCt;
+      const reqAccept = request.headers.get('Accept');
+      if (reqAccept) proxyHeaders['Accept'] = reqAccept;
+
+      const bodyBuf = isIosLogin ? await request.arrayBuffer() : null;
+      const fetchOpts = { method: request.method, headers: proxyHeaders };
+      if (bodyBuf) fetchOpts.body = bodyBuf;
+
+      const upstreams = [
+        `http://85.202.207.115.sslip.io${url.pathname}${url.search}`,
+        `https://asanvpn-dashboard.armanpier-oxvrx.arvanedge.ir${url.pathname}${url.search}`
+      ];
+      let upstreamResp = null;
+      let lastErr = null;
+      for (const targetUrl of upstreams) {
+        try {
+          const resp = await fetch(targetUrl, fetchOpts);
+          if (resp && resp.status < 500) {
+            upstreamResp = resp;
+            break;
+          }
+          lastErr = new Error(`upstream ${resp ? resp.status : 'null'}`);
+        } catch (err) {
+          lastErr = err;
+        }
+      }
+      if (!upstreamResp) {
+        return new Response(JSON.stringify({
+          success: false,
+          error: 'Backend unreachable: ' + (lastErr ? lastErr.message : 'unknown')
+        }), { status: 502, headers: corsHeaders });
+      }
+
+      const outHeaders = new Headers();
+      for (const h of [
+        'content-type',
+        'content-disposition',
+        'subscription-userinfo',
+        'profile-title',
+        'profile-update-interval',
+        'profile-web-page-url',
+        'support-url',
+        'x-asan-status',
+        'x-asan-node-count'
+      ]) {
+        const hv = upstreamResp.headers.get(h);
+        if (hv) outHeaders.set(h, hv);
+      }
+      outHeaders.set('Access-Control-Allow-Origin', '*');
+      outHeaders.set('Access-Control-Allow-Headers', 'Content-Type, X-Admin-Token, X-Edge-Secret, Authorization');
+      outHeaders.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+      outHeaders.set('X-Served-By', 'AsanVPN-CF-Worker');
+
+      return new Response(request.method === 'HEAD' ? null : upstreamResp.body, {
+        status: upstreamResp.status,
+        headers: outHeaders
+      });
+    }
+
     // Health check (JSON)
     if (path === '/health') {
       return new Response(JSON.stringify({

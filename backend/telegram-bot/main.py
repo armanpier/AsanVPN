@@ -606,7 +606,7 @@ async def ask_renew_pin(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         keyboard = InlineKeyboardMarkup([
             [InlineKeyboardButton("🚀 اتصال و فعال‌سازی مستقیم در برنامه", url=f"https://asanvpn-worker.hi-deploy.workers.dev/open?pin={latest_pin}")],
-            [InlineKeyboardButton("🍎 نسخه آیفون (Hiddify / Karing / V2Box)", url=f"https://asancloud.top/ios?pin={latest_pin}")],
+            [InlineKeyboardButton("🍎 نسخه آیفون (Hiddify / Karing / V2Box)", url=f"https://asanvpn-worker.hi-deploy.workers.dev/ios?pin={latest_pin}")],
             [InlineKeyboardButton(f"🟠 تمدید همین اشتراک ({latest_pin})", callback_data=f"renew_pin_direct:{latest_pin}")],
             [InlineKeyboardButton("🎁 شارژ اشتراک دیگری (با کد پین)", callback_data="charge_other_flow")],
             [InlineKeyboardButton("🔙 بازگشت به منوی اصلی", callback_data="back_to_home")]
@@ -803,7 +803,7 @@ async def handle_renew_pin_input(update_or_query, context: ContextTypes.DEFAULT_
     keyboard = []
     if not is_gift:
         keyboard.append([InlineKeyboardButton("🚀 اتصال و فعال‌سازی مستقیم در برنامه", url=f"https://asanvpn-worker.hi-deploy.workers.dev/open?pin={pin}")])
-        keyboard.append([InlineKeyboardButton("🍎 نسخه آیفون (Hiddify / Karing / V2Box)", url=f"https://asancloud.top/ios?pin={pin}")])
+        keyboard.append([InlineKeyboardButton("🍎 نسخه آیفون (Hiddify / Karing / V2Box)", url=f"https://asanvpn-worker.hi-deploy.workers.dev/ios?pin={pin}")])
     palette_dots = ["🟡", "🟠", "🔵", "🟣"]
     cb_prefix = "gift_opt" if is_gift else "renew_opt"
     action_label = "شارژ" if is_gift else "تمدید"
@@ -1094,7 +1094,7 @@ async def fulfill_paid_order(context: ContextTypes.DEFAULT_TYPE, order: dict, tr
                 parse_mode=ParseMode.HTML,
                 reply_markup=InlineKeyboardMarkup([
                     [InlineKeyboardButton("🚀 اتصال و فعال‌سازی مستقیم در برنامه", url=f"https://asanvpn-worker.hi-deploy.workers.dev/open?pin={pin}")],
-                    [InlineKeyboardButton("🍎 نسخه آیفون (وب‌اپ هوشمند)", url=f"https://asancloud.top/ios?pin={pin}")],
+                    [InlineKeyboardButton("🍎 نسخه آیفون (وب‌اپ هوشمند)", url=f"https://asanvpn-worker.hi-deploy.workers.dev/ios?pin={pin}")],
                     [InlineKeyboardButton("🟣 دانلود اپلیکیشن اندروید", url=app_download_url)],
                     [InlineKeyboardButton("🟤 پشتیبانی تلگرام", url=f"https://t.me/{support_username.lstrip('@')}")],
                     [InlineKeyboardButton("🔄 شروع مجدد / منوی اصلی 🚀", callback_data="back_to_home")]
@@ -3224,7 +3224,7 @@ async def show_user_status_flow(update: Update, context: ContextTypes.DEFAULT_TY
 
     kb = [
         [InlineKeyboardButton("🚀 اتصال و فعال‌سازی مستقیم در برنامه", url=f"https://asanvpn-worker.hi-deploy.workers.dev/open?pin={pin}")],
-        [InlineKeyboardButton("🍎 نسخه آیفون (وب‌اپ هوشمند)", url=f"https://asancloud.top/ios?pin={pin}")],
+        [InlineKeyboardButton("🍎 نسخه آیفون (وب‌اپ هوشمند)", url=f"https://asanvpn-worker.hi-deploy.workers.dev/ios?pin={pin}")],
         [InlineKeyboardButton("🔄 تمدید و افزایش حجم این اشتراک", callback_data=f"renew_pin_direct:{pin}", style="danger")],
         [
             InlineKeyboardButton("📥 دانلود نرم‌افزار اندروید", callback_data="download_app_post", style="primary"),

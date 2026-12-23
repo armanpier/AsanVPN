@@ -3,7 +3,7 @@ import paramiko
 
 ssh = paramiko.SSHClient()
 ssh.set_missing_host_key_policy(paramiko.AutoAddPolicy())
-ssh.connect('95.182.87.115', username='root', password='Arman4237340', timeout=10)
+ssh.connect('85.202.207.115', username='root', password='Arman4237340', timeout=15)
 
 key = '12bf58a5-6acd-5f8b-a8af-20ec8f714f6c'
 bundle_path = os.path.abspath('backend/arvan-edge/bundle.js')

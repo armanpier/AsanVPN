@@ -78,6 +78,52 @@ async function handleRequest(request) {
     });
   }
 
+  // 2b. iOS Smart Web App & Unified Subscription Proxy (live VPS SSOT)
+  if (
+    path === '/ios' ||
+    path === '/ios/' ||
+    path === '/ios/manifest.webmanifest' ||
+    path === '/ios/icon.svg' ||
+    path.startsWith('/sub/')
+  ) {
+    try {
+      const vpsResp = await fetch(`http://85.202.207.115${url.pathname}${url.search}`, {
+        method: request.method,
+        headers: {
+          'User-Agent': (request.headers.get && request.headers.get('user-agent')) || 'ArvanEdge-iOS-Proxy',
+          'X-Edge-Secret': 'asanvpn-edge-internal-secret-2026'
+        }
+      });
+      const outHeaders = new Headers();
+      for (const h of [
+        'content-type',
+        'content-disposition',
+        'subscription-userinfo',
+        'profile-title',
+        'profile-update-interval',
+        'profile-web-page-url',
+        'support-url',
+        'x-asan-status',
+        'x-asan-node-count'
+      ]) {
+        const hv = vpsResp.headers.get(h);
+        if (hv) outHeaders.set(h, hv);
+      }
+      outHeaders.set('Access-Control-Allow-Origin', '*');
+      outHeaders.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+      outHeaders.set('X-Served-By', 'ArvanCloud-Edge-iOS');
+      return new Response(request.method === 'HEAD' ? null : vpsResp.body, {
+        status: vpsResp.status,
+        headers: outHeaders
+      });
+    } catch (e) {
+      return new Response(JSON.stringify({ success: false, error: 'iOS proxy failed: ' + e.message }), {
+        status: 502,
+        headers: { 'Content-Type': 'application/json; charset=utf-8' }
+      });
+    }
+  }
+
   // 3. Serve High-Speed APK Direct Download (Streamed directly via domestic HTTPS)
   if (path === '/download' || path === '/AsanVPN.apk' || path === '/apk' || path.startsWith('/download/') || path === '/downloads/tv' || path.startsWith('/downloads/')) {
     const vpsUrl = `http://85.202.207.115${url.pathname}${url.search}`;
