@@ -98,6 +98,8 @@ class MainActivity : ComponentActivity() {
     private var connectJob: Job? = null
     private var optimizationJob: Job? = null
     private var speedBenchmarkJob: Job? = null
+    @Volatile
+    private var lastAutoSwitchAtMs: Long = 0L
     private var quickAutoEvalJob: Job? = null
     private var trafficMonitorJob: Job? = null
     @Volatile
@@ -2220,8 +2222,8 @@ class MainActivity : ComponentActivity() {
                             lastForegroundOptionCheckAtMs = System.currentTimeMillis()
                             speedBenchmarkJob?.cancel()
                             speedBenchmarkJob = launch {
-                                // Wait 6 seconds for connection & special-mode verification to stabilize
-                                kotlinx.coroutines.delay(6000L)
+                                // Start Phase-2 background real-delay expansion 3s post-connect
+                                kotlinx.coroutines.delay(3000L)
                                 var waitedMs = 0L
                                 while (isActive && com.asanvpn.app.service.AsanVpnService.isVerifyingSpecialModes && waitedMs < 12_000L) {
                                     kotlinx.coroutines.delay(500L)
@@ -2229,33 +2231,34 @@ class MainActivity : ComponentActivity() {
                                 }
                                 if (!isActive || connectionState != ConnectionState.CONNECTED) return@launch
                                 val liveRemark = (currentServerRemark.ifBlank { prefs.selectedServerRemark }).trim()
-                                val activeNode = nodes.firstOrNull {
+                                val mergedNodes = if (availableNodesState.isNotEmpty()) availableNodesState else nodes
+                                val activeNode = mergedNodes.firstOrNull {
                                     liveRemark.isNotBlank() && it.remark.trim().equals(liveRemark, ignoreCase = true)
                                 } ?: initialConnectedNode ?: return@launch
                                 val activeTier = activeNode.panelPriority ?: 1
                                 val gemOn = shouldFilterPrimaryNodesForGemini()
                                 val voiceOn = prefs.isVoiceCallOptimizationEnabled
-                                val hasSpecialFilter = gemOn || voiceOn
-                                val benchLimit = if (hasSpecialFilter) 10 else 5
-                                val candidatesInTier = nodes
-                                    .filter { (it.panelPriority ?: 1) == activeTier }
-                                    .sortedWith(
-                                        compareByDescending<com.asanvpn.app.data.models.VpnNode> {
-                                            if (hasSpecialFilter) PingTester.getSpecialModeCompatibilityRank(it, gemOn, voiceOn) else 0
-                                        }.thenBy { if (it.latencyMs > 0) it.latencyMs else 9999L }
-                                    )
-                                    .take(benchLimit)
+                                val isNormalAcc = com.asanvpn.app.util.PriorityManager.isNormalTier(prefs.subscriptionTier)
+                                val tierNodes = mergedNodes.filter { n ->
+                                    (n.panelPriority ?: 1) == activeTier &&
+                                        !(isNormalAcc && com.asanvpn.app.util.PriorityManager.isGoGuardNode(n))
+                                }.ifEmpty { listOf(activeNode) }
+                                val alreadyTestedNodes = mergedNodes.filter { it.latencyMs != 0L }
 
-                                val candidateList = if (candidatesInTier.isNotEmpty()) candidatesInTier else listOf(activeNode)
-
-                                val fasterNode = PingTester.benchmarkCandidateThroughput(
-                                    candidates = candidateList,
+                                val fasterNode = PingTester.runPostConnectOptimizationCycle(
+                                    context = applicationContext,
+                                    tierNodes = tierNodes,
                                     activeNode = activeNode,
+                                    alreadyTestedNodes = alreadyTestedNodes,
                                     isGeminiOptimizationEnabled = gemOn,
                                     isVoiceCallOptimizationEnabled = voiceOn,
-                                    forceRefresh = false,
-                                    targetPayloadMB = prefs.speedTestPayloadMB,
-                                    limit = benchLimit,
+                                    lastSwitchAtMs = lastAutoSwitchAtMs,
+                                    allowSwitch = prefs.isSpeedOptimizationEnabled && prefs.isAutoServerMode,
+                                    onNodePinged = { pingedNode, delay ->
+                                        withContext(Dispatchers.Main) {
+                                            applyNodeLatencyUpdate(pingedNode, delay)
+                                        }
+                                    },
                                     onNodeSpeedTested = { testedNode, speed ->
                                         lifecycleScope.launch(Dispatchers.Main) {
                                             val isActiveNode = (testedNode.remark.trim().equals(currentServerRemark.trim(), ignoreCase = true)) ||
@@ -2273,9 +2276,9 @@ class MainActivity : ComponentActivity() {
                                     }
                                 )
                                 if (prefs.isSpeedOptimizationEnabled && prefs.isAutoServerMode && fasterNode != null && isActive && connectionState == ConnectionState.CONNECTED) {
-                                    val isNormalAcc = com.asanvpn.app.util.PriorityManager.isNormalTier(prefs.subscriptionTier)
                                     val skipNormalGoGuard = isNormalAcc && com.asanvpn.app.util.PriorityManager.isGoGuardNode(fasterNode)
                                     if (!skipNormalGoGuard) {
+                                        lastAutoSwitchAtMs = System.currentTimeMillis()
                                         withContext(Dispatchers.Main) {
                                             prefs.selectedServerRemark = fasterNode.remark
                                             currentServerRemark = fasterNode.remark
@@ -2287,7 +2290,7 @@ class MainActivity : ComponentActivity() {
                                             val newConfig = buildV2RayConfig(fasterNode)
                                             prefs.activeV2RayConfig = newConfig
                                             switchVpnConfigInternal(newConfig)
-                                            Toast.makeText(this@MainActivity, "سوییچ خودکار به سرور پرسرعت‌تر: [${fasterNode.remark}]", Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(this@MainActivity, "سوییچ خودکار به سرور بهتر: [${fasterNode.remark}]", Toast.LENGTH_SHORT).show()
                                         }
                                     }
                                 }

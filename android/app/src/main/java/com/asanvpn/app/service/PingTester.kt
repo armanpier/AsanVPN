@@ -399,6 +399,292 @@ object PingTester {
         return if (rem.isNotBlank()) "${node.server}:${node.port}|$rem" else "${node.server}:${node.port}"
     }
 
+    object AutoSelectConfig {
+        const val CACHE_TTL_MS = 30 * 60_000L
+        const val FAIL_PENALTY_TTL_MS = 5 * 60_000L
+        const val PHASE1_PER_PANEL = 3
+        const val PHASE1_MAX_TOTAL = 12
+        const val PHASE2_PER_PANEL = 4
+        const val PHASE2_MAX_TOTAL = 16
+        const val PHASE3_CANDIDATES = 5
+        const val PHASE3_MAX_DELAY_MS = 600L
+        const val PHASE3_DIVERSITY_WINDOW_MS = 80L
+        const val DELAY_TIMEOUT_MS = 2_500L
+        const val SPEED_PAYLOAD_BYTES = 512 * 1024L
+        const val SWITCH_COOLDOWN_MS = 3 * 60_000L
+        const val BUSY_TRAFFIC_THRESHOLD_BPS = 1000 * 1024L // User override: > 1000 KB/s over last 3s
+    }
+
+    internal fun isTunnelTagNode(node: VpnNode): Boolean {
+        val rem = normalizeRemark(node.remark)
+        return rem.contains("tunnel") || rem.contains("تانل") || rem.contains("relay") || rem.contains("تونل")
+    }
+
+    internal fun compositeAutoSelectScore(realDelayMs: Long, speedMBps: Double): Double {
+        val safeDelay = realDelayMs.coerceAtLeast(50L).toDouble()
+        return (speedMBps.coerceAtLeast(0.0) * 100.0) / Math.pow(safeDelay, 0.35)
+    }
+
+    internal fun shouldSwitchAutoSelect(
+        activeDelayMs: Long,
+        activeSpeedMBps: Double,
+        candDelayMs: Long,
+        candSpeedMBps: Double
+    ): Boolean {
+        if (candDelayMs <= 0L || candSpeedMBps <= 0.0) return false
+        if (activeSpeedMBps <= 0.0) return true
+
+        val speedUpgrade = (candSpeedMBps >= activeSpeedMBps * 1.25) &&
+            (candSpeedMBps - activeSpeedMBps >= 0.5)
+        val latencyRescue = (activeDelayMs > 300L) &&
+            (candDelayMs < activeDelayMs * 0.6) &&
+            (candSpeedMBps >= activeSpeedMBps * 0.9)
+        val scoreBetter = compositeAutoSelectScore(candDelayMs, candSpeedMBps) >
+            compositeAutoSelectScore(activeDelayMs, activeSpeedMBps) * 1.15
+        return (speedUpgrade || latencyRescue) && scoreBetter
+    }
+
+    internal fun isSafeToProbeOrSwitch(
+        isLowMemory: Boolean,
+        isInCall: Boolean,
+        recentThroughputBps: Long,
+        lastSwitchAtMs: Long,
+        nowMs: Long
+    ): Boolean {
+        if (isLowMemory) return false
+        if (isInCall) return false
+        if (recentThroughputBps > AutoSelectConfig.BUSY_TRAFFIC_THRESHOLD_BPS) return false
+        if (lastSwitchAtMs > 0L && (nowMs - lastSwitchAtMs) < AutoSelectConfig.SWITCH_COOLDOWN_MS) return false
+        return true
+    }
+
+    suspend fun sampleRecentThroughputBps(windowMs: Long = 3000L): Long = withContext(Dispatchers.IO) {
+        val uid = android.os.Process.myUid()
+        val rx0 = android.net.TrafficStats.getUidRxBytes(uid).coerceAtLeast(0L)
+        val tx0 = android.net.TrafficStats.getUidTxBytes(uid).coerceAtLeast(0L)
+        delay(windowMs.coerceIn(500L, 5000L))
+        val rx1 = android.net.TrafficStats.getUidRxBytes(uid).coerceAtLeast(0L)
+        val tx1 = android.net.TrafficStats.getUidTxBytes(uid).coerceAtLeast(0L)
+        val deltaBytes = ((rx1 - rx0).coerceAtLeast(0L) + (tx1 - tx0).coerceAtLeast(0L))
+        (deltaBytes * 1000L) / windowMs.coerceAtLeast(500L)
+    }
+
+    fun checkDeviceSafeForProbe(context: Context): Boolean {
+        return try {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? android.app.ActivityManager
+            val memInfo = android.app.ActivityManager.MemoryInfo()
+            am?.getMemoryInfo(memInfo)
+            if (memInfo.lowMemory) return false
+            val audio = context.getSystemService(Context.AUDIO_SERVICE) as? android.media.AudioManager
+            val mode = audio?.mode ?: android.media.AudioManager.MODE_NORMAL
+            if (mode == android.media.AudioManager.MODE_IN_CALL ||
+                mode == android.media.AudioManager.MODE_IN_COMMUNICATION
+            ) return false
+            true
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    /**
+     * Pure Phase-1 candidate selector (no raw TCP-ms sorting):
+     * Per panel: picks up to 2 fresh cached winners (composite score / lowest realDelay)
+     * plus 1 exploration node (preferring direct non-tunnel nodes, max 1 tunnel node on cold start).
+     */
+    internal fun selectPhase1CandidatesForTier(
+        nodes: List<VpnNode>,
+        cachedLatencyProvider: (VpnNode) -> Long?,
+        cachedLatencyAtProvider: (VpnNode) -> Long,
+        cachedSpeedProvider: (VpnNode) -> Double?,
+        nowMs: Long = System.currentTimeMillis(),
+        perPanelQuota: Int = AutoSelectConfig.PHASE1_PER_PANEL,
+        maxTotal: Int = AutoSelectConfig.PHASE1_MAX_TOTAL
+    ): List<VpnNode> {
+        if (nodes.isEmpty()) return emptyList()
+        val byPanel = nodes.groupBy { it.panelId ?: it.panelName ?: "default" }
+        val panelIds = byPanel.keys.toList()
+        val picked = mutableListOf<VpnNode>()
+        val pickedKeys = mutableSetOf<String>()
+
+        fun tryAdd(n: VpnNode): Boolean {
+            if (picked.size >= maxTotal) return false
+            val key = nodeSpeedKey(n)
+            if (pickedKeys.add(key)) {
+                picked.add(n)
+                return true
+            }
+            return false
+        }
+
+        val perPanelLeftovers = mutableMapOf<String, MutableList<VpnNode>>()
+        for (pid in panelIds) {
+            val panelNodes = byPanel[pid] ?: continue
+            val freshWinners = panelNodes.filter { n ->
+                val lat = cachedLatencyProvider(n) ?: 0L
+                val testedAt = cachedLatencyAtProvider(n)
+                lat in 1L..2500L && testedAt > 0L && (nowMs - testedAt) <= AutoSelectConfig.CACHE_TTL_MS
+            }.sortedWith(
+                compareByDescending<VpnNode> { n ->
+                    val spd = cachedSpeedProvider(n) ?: 0.0
+                    val lat = cachedLatencyProvider(n) ?: 2500L
+                    if (spd > 0.0) compositeAutoSelectScore(lat, spd) else 0.0
+                }.thenBy { cachedLatencyProvider(it) ?: Long.MAX_VALUE }
+            )
+
+            val freshFailedKeys = panelNodes.filter { n ->
+                val lat = cachedLatencyProvider(n) ?: 0L
+                val testedAt = cachedLatencyAtProvider(n)
+                lat < 0L && testedAt > 0L && (nowMs - testedAt) <= AutoSelectConfig.FAIL_PENALTY_TTL_MS
+            }.map { nodeSpeedKey(it) }.toSet()
+
+            val selectedForPanel = mutableListOf<VpnNode>()
+            val chosenKeys = mutableSetOf<String>()
+            // 1) Up to 2 fresh cached proven winners (if available)
+            for (w in freshWinners.take(2)) {
+                if (selectedForPanel.size < perPanelQuota && chosenKeys.add(nodeSpeedKey(w))) {
+                    selectedForPanel.add(w)
+                }
+            }
+            // 2) Explore / cold-start: prefer direct (non-tunnel) nodes, max 1 tunnel node
+            var tunnelCount = selectedForPanel.count { isTunnelTagNode(it) }
+            val explorePool = panelNodes.filter {
+                val k = nodeSpeedKey(it)
+                k !in chosenKeys && k !in freshFailedKeys
+            }.sortedWith(
+                compareBy<VpnNode> { isTunnelTagNode(it) }
+                    .thenByDescending { isHighThroughputPreferredTransport(it) }
+            )
+            val leftovers = mutableListOf<VpnNode>()
+            for (cand in explorePool) {
+                val isTun = isTunnelTagNode(cand)
+                if (selectedForPanel.size < perPanelQuota && (!isTun || tunnelCount < 1)) {
+                    selectedForPanel.add(cand)
+                    chosenKeys.add(nodeSpeedKey(cand))
+                    if (isTun) tunnelCount++
+                } else {
+                    leftovers.add(cand)
+                }
+            }
+            // 3) If still under quota (panel only has tunnel nodes), allow remaining non-failed nodes
+            if (selectedForPanel.size < perPanelQuota) {
+                val it = leftovers.iterator()
+                while (it.hasNext() && selectedForPanel.size < perPanelQuota) {
+                    val cand = it.next()
+                    selectedForPanel.add(cand)
+                    chosenKeys.add(nodeSpeedKey(cand))
+                    it.remove()
+                }
+            }
+            perPanelLeftovers[pid] = leftovers
+            for (n in selectedForPanel) {
+                if (picked.size < maxTotal) tryAdd(n)
+            }
+        }
+
+        // Round-robin backfill up to maxTotal if fewer than 4 panels or small panels
+        var added = true
+        while (picked.size < maxTotal && added) {
+            added = false
+            for (pid in panelIds) {
+                if (picked.size >= maxTotal) break
+                val list = perPanelLeftovers[pid] ?: continue
+                if (list.isNotEmpty()) {
+                    if (tryAdd(list.removeAt(0))) added = true
+                }
+            }
+        }
+        return picked
+    }
+
+    /**
+     * Pure Phase-2 background real-delay expansion selector:
+     * Excludes Phase-1 nodes and fresh failure penalties; picks up to 4 untested/stale nodes per panel.
+     */
+    internal fun selectPhase2BackgroundCandidates(
+        nodes: List<VpnNode>,
+        alreadyTestedKeys: Set<String>,
+        cachedLatencyProvider: (VpnNode) -> Long?,
+        cachedLatencyAtProvider: (VpnNode) -> Long,
+        nowMs: Long = System.currentTimeMillis(),
+        perPanelQuota: Int = AutoSelectConfig.PHASE2_PER_PANEL,
+        maxTotal: Int = AutoSelectConfig.PHASE2_MAX_TOTAL
+    ): List<VpnNode> {
+        val eligible = nodes.filter { n ->
+            val key = nodeSpeedKey(n)
+            if (key in alreadyTestedKeys) return@filter false
+            val lat = cachedLatencyProvider(n) ?: 0L
+            val at = cachedLatencyAtProvider(n)
+            if (lat < 0L && at > 0L && (nowMs - at) <= AutoSelectConfig.FAIL_PENALTY_TTL_MS) return@filter false
+            true
+        }
+        val byPanel = eligible.groupBy { it.panelId ?: it.panelName ?: "default" }
+        val result = mutableListOf<VpnNode>()
+        val seen = mutableSetOf<String>()
+        val panelQueues = byPanel.mapValues { (_, list) ->
+            list.sortedWith(
+                compareBy<VpnNode> { n ->
+                    val lat = cachedLatencyProvider(n) ?: 0L
+                    val at = cachedLatencyAtProvider(n)
+                    if (lat > 0L && at > 0L && (nowMs - at) <= AutoSelectConfig.CACHE_TTL_MS) 1 else 0
+                }.thenBy { isTunnelTagNode(it) }
+                    .thenBy { cachedLatencyProvider(it)?.takeIf { d -> d > 0L } ?: 9999L }
+            ).take(perPanelQuota).toMutableList()
+        }
+        var progressed = true
+        while (result.size < maxTotal && progressed) {
+            progressed = false
+            for ((_, queue) in panelQueues) {
+                if (result.size >= maxTotal) break
+                if (queue.isNotEmpty()) {
+                    val n = queue.removeAt(0)
+                    if (seen.add(nodeSpeedKey(n))) {
+                        result.add(n)
+                        progressed = true
+                    }
+                }
+            }
+        }
+        return result
+    }
+
+    /**
+     * Pure Phase-3 candidate selector: active node + top 4 by real HTTP-204 latency (1..600 ms),
+     * encouraging panel diversity (>= 2 panels when within 80 ms of best).
+     */
+    internal fun selectPhase3SpeedCandidates(
+        tierNodes: List<VpnNode>,
+        activeNode: VpnNode,
+        maxCandidates: Int = AutoSelectConfig.PHASE3_CANDIDATES
+    ): List<VpnNode> {
+        val activeKey = nodeSpeedKey(activeNode)
+        val sortedValid = tierNodes
+            .filter { it.latencyMs in 1L..AutoSelectConfig.PHASE3_MAX_DELAY_MS && nodeSpeedKey(it) != activeKey }
+            .sortedBy { it.latencyMs }
+        val result = mutableListOf(activeNode)
+        val usedKeys = mutableSetOf(activeKey)
+        val activePanel = activeNode.panelId ?: activeNode.panelName ?: "default"
+        val usedPanels = mutableSetOf(activePanel)
+
+        if (sortedValid.isNotEmpty() && result.size < maxCandidates) {
+            val bestLat = sortedValid.first().latencyMs
+            val diverseCand = sortedValid.firstOrNull {
+                val p = it.panelId ?: it.panelName ?: "default"
+                p !in usedPanels && (it.latencyMs - bestLat) <= AutoSelectConfig.PHASE3_DIVERSITY_WINDOW_MS
+            }
+            if (diverseCand != null && usedKeys.add(nodeSpeedKey(diverseCand))) {
+                result.add(diverseCand)
+                usedPanels.add(diverseCand.panelId ?: diverseCand.panelName ?: "default")
+            }
+        }
+        for (c in sortedValid) {
+            if (result.size >= maxCandidates) break
+            if (usedKeys.add(nodeSpeedKey(c))) {
+                result.add(c)
+            }
+        }
+        return result
+    }
+
     /**
      * Pure winner selection enforcing strict precedence:
      *   Special Mode Compatibility Rank  >  Download Throughput Speed (MB/s).
@@ -1169,113 +1455,67 @@ object PingTester {
                 continue
             }
 
-            // Parallel TCP prescan for this tier to identify responsive endpoints
+            // Phase 1: Binary TCP reachability filter ONLY (never sort by TCP handshake ms — avoids Iranian relay-edge tunnel trap!)
             val tcpResults = candidatePoolForTier.map { node ->
                 async {
                     val isUdpProto = node.protocol.lowercase() in listOf("wireguard", "hysteria", "hysteria2", "hy2", "tuic") ||
                             node.type.equals("udp", ignoreCase = true)
-                    val tcp = if (isUdpProto) 50L else testTcpLatency(node.server, node.port, tcpTimeout)
-                    Pair(node, tcp)
+                    val reachable = if (isUdpProto) true else testTcpLatency(node.server, node.port, tcpTimeout) > 0
+                    Pair(node, reachable)
                 }
             }.awaitAll()
 
-            val responsive = tcpResults.filter { it.second > 0 }.sortedWith(
-                when {
-                    tierGeminiEnabled && isVoiceCallOptimizationEnabled -> {
-                        compareByDescending<Pair<VpnNode, Long>> { isGoGuardTier && isPreferredGeminiGuardNode(it.first, preferredGuardNodes) }
-                            .thenByDescending { isGeminiPreferredNode(it.first) && isVoiceCallPreferredNode(it.first) }
-                            .thenByDescending { isVoiceCallPreferredNode(it.first) }
-                            .thenByDescending { isGeminiPreferredNode(it.first) }
-                            .thenByDescending { isHighThroughputPreferredTransport(it.first) }
-                            .thenBy { it.second }
-                    }
-                    tierGeminiEnabled -> {
-                        compareByDescending<Pair<VpnNode, Long>> { isGoGuardTier && isPreferredGeminiGuardNode(it.first, preferredGuardNodes) }
-                            .thenByDescending { isGeminiPreferredNode(it.first) }
-                            .thenByDescending { isHighThroughputPreferredTransport(it.first) }
-                            .thenBy { it.second }
-                    }
-                    isVoiceCallOptimizationEnabled -> {
-                        compareByDescending<Pair<VpnNode, Long>> { isVoiceCallPreferredNode(it.first) }
-                            .thenByDescending { !isVoiceCallUnverifiedHttpTransport(it.first) }
-                            .thenByDescending { isHighThroughputPreferredTransport(it.first) }
-                            .thenBy { it.second }
-                    }
-                    else -> {
-                        compareByDescending<Pair<VpnNode, Long>> { isHighThroughputPreferredTransport(it.first) }
-                            .thenBy { it.second }
-                    }
-                }
-            ).map { it.first }
-
-            val rawCandidates = if (responsive.isNotEmpty()) responsive else {
-                when {
-                    tierGeminiEnabled && isVoiceCallOptimizationEnabled -> {
-                        candidatePoolForTier.sortedWith(
-                            compareByDescending<VpnNode> { isGoGuardTier && isPreferredGeminiGuardNode(it, preferredGuardNodes) }
-                                .thenByDescending { isGeminiPreferredNode(it) && isVoiceCallPreferredNode(it) }
-                                .thenByDescending { isVoiceCallPreferredNode(it) }
-                                .thenByDescending { isGeminiPreferredNode(it) }
-                                .thenByDescending { isHighThroughputPreferredTransport(it) }
-                        )
-                    }
-                    tierGeminiEnabled -> {
-                        candidatePoolForTier.sortedWith(
-                            compareByDescending<VpnNode> { isGoGuardTier && isPreferredGeminiGuardNode(it, preferredGuardNodes) }
-                                .thenByDescending { isGeminiPreferredNode(it) }
-                                .thenByDescending { isHighThroughputPreferredTransport(it) }
-                        )
-                    }
-                    isVoiceCallOptimizationEnabled -> {
-                        candidatePoolForTier.sortedWith(
-                            compareByDescending<VpnNode> { isVoiceCallPreferredNode(it) }
-                                .thenByDescending { !isVoiceCallUnverifiedHttpTransport(it) }
-                                .thenByDescending { isHighThroughputPreferredTransport(it) }
-                        )
-                    }
-                    else -> {
-                        candidatePoolForTier.sortedByDescending { isHighThroughputPreferredTransport(it) }
-                    }
-                }
-            }
-
-            val maxPerTier = if (needsSpecialOption && !isTopPriority) 12 else 10
-            val distinctPanelsInTier = rawCandidates.map { it.panelId ?: it.panelName ?: "default" }.distinct()
-            val tierCandidatesToTest = if (distinctPanelsInTier.size > 1) {
-                val byPanel = rawCandidates.groupBy { it.panelId ?: it.panelName ?: "default" }
-                val interleaved = mutableListOf<VpnNode>()
-                val maxLen = byPanel.values.maxOfOrNull { it.size } ?: 0
-                for (i in 0 until maxLen) {
-                    for (pId in distinctPanelsInTier) {
-                        val list = byPanel[pId] ?: continue
-                        if (i < list.size) interleaved.add(list[i])
-                    }
-                }
-                interleaved.take(maxPerTier)
+            val reachablePool = tcpResults.filter { it.second }.map { it.first }
+            val phase1BasePool = if (reachablePool.isNotEmpty()) reachablePool else candidatePoolForTier
+            val maxPerTier = if (needsSpecialOption && !isTopPriority) 12 else AutoSelectConfig.PHASE1_MAX_TOTAL
+            val phase1Pool = if (tierGeminiEnabled || isVoiceCallOptimizationEnabled) {
+                phase1BasePool.sortedWith(
+                    compareByDescending<VpnNode> { isGoGuardTier && isPreferredGeminiGuardNode(it, preferredGuardNodes) }
+                        .thenByDescending { tierGeminiEnabled && isGeminiPreferredNode(it) }
+                        .thenByDescending { isVoiceCallOptimizationEnabled && isVoiceCallPreferredNode(it) }
+                )
             } else {
-                rawCandidates.take(maxPerTier)
+                phase1BasePool
             }
+
+            // Seed with cached proven winners (<=30 min realDelay/speed) + 1 explore node per panel (max 1 tunnel on cold start)
+            val tierCandidatesToTest = selectPhase1CandidatesForTier(
+                nodes = phase1Pool,
+                cachedLatencyProvider = { com.asanvpn.app.data.NodeMetricsCache.getLatency(it, maxAgeMs = 0L) },
+                cachedLatencyAtProvider = { com.asanvpn.app.data.NodeMetricsCache.getLatencyWithTimestamp(it, maxAgeMs = 0L)?.testedAtMs ?: 0L },
+                cachedSpeedProvider = { com.asanvpn.app.data.NodeMetricsCache.getSpeedWithTimestamp(it, maxAgeMs = AutoSelectConfig.CACHE_TTL_MS)?.speedMBs },
+                perPanelQuota = AutoSelectConfig.PHASE1_PER_PANEL,
+                maxTotal = maxPerTier
+            )
 
             val testSemaphore = Semaphore(2)
-            // Probe high-throughput TLS/XHTTP transport nodes BEFORE throttled REALITY/legacy nodes
-            // so initial connection starts cleanly on the high-throughput transport without switching.
+            val tierStartMs = System.currentTimeMillis()
+            val tierSuccessCount = java.util.concurrent.atomic.AtomicInteger(0)
+            // Probe high-throughput TLS/XHTTP transport nodes BEFORE legacy nodes so initial connect starts fast
             val (highThruCandidates, standardCandidates) = tierCandidatesToTest.partition {
                 isHighThroughputPreferredTransport(it)
             }
             for (batch in listOf(highThruCandidates, standardCandidates)) {
                 if (batch.isEmpty()) continue
-                if (firstConnected.get() && bestHighThroughput.get() && (hasSatisfiedSpecialOption.get() || bestCompatRank.get() >= tierTargetRank)) {
+                val fastEnough = firstConnected.get() &&
+                    (hasSatisfiedSpecialOption.get() || bestCompatRank.get() >= tierTargetRank) &&
+                    ((tierSuccessCount.get() >= 3 && bestLatency.get() < 200L) ||
+                        (bestHighThroughput.get()) ||
+                        (System.currentTimeMillis() - tierStartMs >= AutoSelectConfig.DELAY_TIMEOUT_MS))
+                if (fastEnough) {
                     break
                 }
-                // Test Real Delay via Libv2ray HTTP 204 on this tier's candidates with generous patience for top tier
+                // Test Real Delay via Libv2ray HTTP 204 on this tier's Phase-1 candidates (safe concurrency=2)
+                val phase1DelayTimeout = if (isTopPriority) AutoSelectConfig.DELAY_TIMEOUT_MS.coerceAtLeast(3500L) else realDelayTimeout
                 coroutineScope {
                     batch.forEach { node ->
                         launch {
                         val realDelay = testSemaphore.withPermit {
-                            measureRealDelay(node, realDelayTimeout)
+                            measureRealDelay(node, phase1DelayTimeout)
                         }
                         node.latencyMs = realDelay
                         if (realDelay > 0) {
+                            tierSuccessCount.incrementAndGet()
                             com.asanvpn.app.data.NodeMetricsCache.saveLatency(node, realDelay)
                             onNodePinged?.invoke(node, realDelay)
 
@@ -2268,6 +2508,172 @@ object PingTester {
      * Returns a candidate node if it is significantly faster (at least 25% and >= 0.5 MB/s) than the active node,
      * or null if the active node is already best or testing cannot find a better candidate.
      */
+    /**
+     * Combined Post-Connect Optimization Cycle (Phase 2 + Phase 3):
+     * - Phase 2: Real-delay expansion on up to 16 untested/stale Tier-1 nodes (concurrency=2, 2.5s timeout).
+     * - Phase 3: Safe sequential (concurrency=1, 512 KB) speedtest on active + top 4 fastest real-delay nodes
+     *            (hydrated from NodeMetricsCache), gated by low-memory, active call, 3s throughput <= 1000 KB/s,
+     *            and 3-minute switch cooldown.
+     */
+    suspend fun runPostConnectOptimizationCycle(
+        context: Context,
+        tierNodes: List<VpnNode>,
+        activeNode: VpnNode,
+        alreadyTestedNodes: List<VpnNode> = emptyList(),
+        isGeminiOptimizationEnabled: Boolean,
+        isVoiceCallOptimizationEnabled: Boolean,
+        lastSwitchAtMs: Long,
+        allowSwitch: Boolean = true,
+        onNodePinged: (suspend (VpnNode, Long) -> Unit)? = null,
+        onNodeSpeedTested: ((VpnNode, Double) -> Unit)? = null
+    ): VpnNode? = withContext(Dispatchers.IO) {
+        if (tierNodes.isEmpty()) return@withContext null
+        com.asanvpn.app.data.NodeMetricsCache.init(context.applicationContext)
+
+        val eligibleTier = tierNodes.filter { n ->
+            isUsableEgressNode(n) &&
+                (!isGeminiOptimizationEnabled || !isGeminiRestrictedNode(n)) &&
+                (!isVoiceCallOptimizationEnabled || !isVoiceCallRestrictedNode(n))
+        }.ifEmpty { tierNodes }
+
+        val alreadyTestedKeys = alreadyTestedNodes.map { nodeSpeedKey(it) }.toSet()
+
+        // Phase 2: Background real-delay expansion (up to 16 nodes, concurrency=2)
+        val phase2Targets = selectPhase2BackgroundCandidates(
+            nodes = eligibleTier,
+            alreadyTestedKeys = alreadyTestedKeys,
+            cachedLatencyProvider = { com.asanvpn.app.data.NodeMetricsCache.getLatency(it, maxAgeMs = 0L) },
+            cachedLatencyAtProvider = { com.asanvpn.app.data.NodeMetricsCache.getLatencyWithTimestamp(it, maxAgeMs = 0L)?.testedAtMs ?: 0L }
+        )
+        if (phase2Targets.isNotEmpty() && checkDeviceSafeForProbe(context)) {
+            val sem = Semaphore(2)
+            coroutineScope {
+                phase2Targets.forEach { node ->
+                    launch {
+                        if (!isActive) return@launch
+                        val d = sem.withPermit {
+                            measureConnectedCandidateRealDelay(node, AutoSelectConfig.DELAY_TIMEOUT_MS)
+                        }
+                        node.latencyMs = d
+                        com.asanvpn.app.data.NodeMetricsCache.saveLatency(node, d)
+                        onNodePinged?.invoke(node, d)
+                    }
+                }
+            }
+        }
+
+        if (!isActive) return@withContext null
+
+        // Hydrate ALL Tier-1 nodes from NodeMetricsCache (fixes raw latencyMs=0 -> 9999L bug!)
+        val hydratedTier = eligibleTier.map { node ->
+            val latEntry = com.asanvpn.app.data.NodeMetricsCache.getLatencyWithTimestamp(node, maxAgeMs = AutoSelectConfig.CACHE_TTL_MS)
+            val spdEntry = com.asanvpn.app.data.NodeMetricsCache.getSpeedWithTimestamp(node, maxAgeMs = AutoSelectConfig.CACHE_TTL_MS)
+            val bestLat = when {
+                node.latencyMs > 0L -> node.latencyMs
+                latEntry != null && latEntry.latencyMs > 0L -> latEntry.latencyMs
+                else -> node.latencyMs
+            }
+            val bestSpd = spdEntry?.speedMBs ?: node.downloadSpeedMBs
+            node.copy(latencyMs = bestLat, downloadSpeedMBs = bestSpd)
+        }
+        val activeKey = nodeSpeedKey(activeNode)
+        val hydratedActive = hydratedTier.firstOrNull { nodeSpeedKey(it) == activeKey } ?: activeNode.copy(
+            latencyMs = com.asanvpn.app.data.NodeMetricsCache.getLatency(activeNode, maxAgeMs = AutoSelectConfig.CACHE_TTL_MS)?.takeIf { it > 0L } ?: activeNode.latencyMs,
+            downloadSpeedMBs = com.asanvpn.app.data.NodeMetricsCache.getSpeedWithTimestamp(activeNode, maxAgeMs = AutoSelectConfig.CACHE_TTL_MS)?.speedMBs ?: activeNode.downloadSpeedMBs
+        )
+
+        // Phase 3: Select active + top 4 fastest real-delay nodes (with panel diversity)
+        val phase3Candidates = selectPhase3SpeedCandidates(hydratedTier, hydratedActive)
+        if (phase3Candidates.size <= 1) return@withContext null
+
+        // Safety gate: low-RAM, active call, 3s throughput <= 1000 KB/s, 3m cooldown
+        val nowMs = System.currentTimeMillis()
+        val recentBps = sampleRecentThroughputBps(3000L)
+        val safeDevice = checkDeviceSafeForProbe(context)
+        val canProbe = safeDevice && recentBps <= AutoSelectConfig.BUSY_TRAFFIC_THRESHOLD_BPS
+        val canSwitch = allowSwitch && isSafeToProbeOrSwitch(
+            isLowMemory = !safeDevice,
+            isInCall = false,
+            recentThroughputBps = recentBps,
+            lastSwitchAtMs = lastSwitchAtMs,
+            nowMs = nowMs
+        )
+
+        val speeds = mutableMapOf<String, Double>()
+        val delays = mutableMapOf<String, Long>()
+        for (cand in phase3Candidates) {
+            val k = nodeSpeedKey(cand)
+            if (cand.latencyMs > 0L) delays[k] = cand.latencyMs
+            val cachedSpd = com.asanvpn.app.data.NodeMetricsCache.getSpeedWithTimestamp(cand, maxAgeMs = AutoSelectConfig.CACHE_TTL_MS)?.speedMBs
+            if (cachedSpd != null && cachedSpd > 0.0) {
+                speeds[k] = cachedSpd
+                onNodeSpeedTested?.invoke(cand, cachedSpd)
+            }
+        }
+
+        // Sequential 512 KB speedtests (concurrency = 1) only when device/network is not busy
+        if (canProbe && !benchmarkMutex.isLocked) {
+            benchmarkMutex.withLock {
+                activeBackgroundProbeCount.incrementAndGet()
+                try {
+                    val payloadMB = AutoSelectConfig.SPEED_PAYLOAD_BYTES / (1024.0 * 1024.0)
+                    val speedUrl = "https://speed.cloudflare.com/__down?bytes=${AutoSelectConfig.SPEED_PAYLOAD_BYTES}"
+                    for (cand in phase3Candidates) {
+                        if (!isActive) return@withContext null
+                        val k = nodeSpeedKey(cand)
+                        if ((speeds[k] ?: 0.0) > 0.0) continue
+                        val measured = if (k == activeKey && V2RayCoreManager.isRunning) {
+                            withTimeoutOrNull(7000L) {
+                                measureDownloadSpeedViaLocalProxy(speedUrl, payloadMB, 6000L)
+                            }
+                        } else if (!V2RayCoreManager.isRunning || checkDeviceSafeForProbe(context)) {
+                            val cfg = try {
+                                V2RayConfigBuilder.buildMinimalProbeConfig(cand)
+                            } catch (_: Exception) {
+                                null
+                            }
+                            if (cfg != null) {
+                                val dMs = measureNativeDelayWithStrictTimeout(cfg, speedUrl, 6000L)
+                                if (dMs > 0L) payloadMB / (dMs / 1000.0) else null
+                            } else null
+                        } else null
+
+                        if (measured != null && measured > 0.0) {
+                            speeds[k] = measured
+                            com.asanvpn.app.data.NodeMetricsCache.saveSpeed(cand, measured)
+                            onNodeSpeedTested?.invoke(cand.copy(downloadSpeedMBs = measured), measured)
+                        }
+                        lastBackgroundProbeCompletedAtMs = System.currentTimeMillis()
+                    }
+                } finally {
+                    lastBackgroundProbeCompletedAtMs = System.currentTimeMillis()
+                    activeBackgroundProbeCount.decrementAndGet()
+                }
+            }
+        }
+
+        if (!canSwitch) return@withContext null
+
+        val activeDelay = delays[activeKey] ?: hydratedActive.latencyMs
+        val activeSpeed = speeds[activeKey] ?: hydratedActive.downloadSpeedMBs ?: 0.0
+        var bestWinner: VpnNode? = null
+        var bestScore = compositeAutoSelectScore(activeDelay, activeSpeed)
+        for (cand in phase3Candidates) {
+            val k = nodeSpeedKey(cand)
+            if (k == activeKey) continue
+            val cDelay = delays[k] ?: cand.latencyMs
+            val cSpeed = speeds[k] ?: 0.0
+            if (shouldSwitchAutoSelect(activeDelay, activeSpeed, cDelay, cSpeed)) {
+                val sc = compositeAutoSelectScore(cDelay, cSpeed)
+                if (sc > bestScore) {
+                    bestScore = sc
+                    bestWinner = cand.copy(latencyMs = cDelay, downloadSpeedMBs = cSpeed)
+                }
+            }
+        }
+        bestWinner
+    }
+
     suspend fun benchmarkCandidateThroughput(
         candidates: List<VpnNode>,
         activeNode: VpnNode,

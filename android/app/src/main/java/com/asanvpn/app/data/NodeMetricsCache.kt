@@ -118,23 +118,38 @@ object NodeMetricsCache {
         }
     }
 
-    fun getSpeed(node: VpnNode): Double? {
+    data class SpeedEntry(
+        val speedMBs: Double,
+        val testedAtMs: Long
+    )
+
+    fun getSpeedWithTimestamp(node: VpnNode, maxAgeMs: Long = 0L): SpeedEntry? {
         ensureLoaded()
+        val now = System.currentTimeMillis()
         val sig = getSignature(node)
-        val entrySpeed = memoryCache[sig]?.speedMBs
-        if (entrySpeed != null && entrySpeed > 0.0) {
-            return entrySpeed
+        val entry = memoryCache[sig]
+        val spd = entry?.speedMBs
+        if (spd != null && spd > 0.0) {
+            if (maxAgeMs <= 0L || now - entry.speedTestedAt <= maxAgeMs) {
+                return SpeedEntry(spd, entry.speedTestedAt)
+            }
         }
-        // Resilient fallback by exact server:port match (when rawLink/signature formatting differs slightly)
         if (node.server.isNotBlank() && node.port > 0) {
-            val fallbackSpeed = memoryCache.values.firstOrNull {
-                it.server == node.server && it.port == node.port
-            }?.speedMBs
-            if (fallbackSpeed != null && fallbackSpeed > 0.0) {
-                return fallbackSpeed
+            val fallback = memoryCache.values.firstOrNull {
+                it.server == node.server && it.port == node.port && (it.speedMBs ?: 0.0) > 0.0
+            }
+            val fallbackSpd = fallback?.speedMBs
+            if (fallbackSpd != null && fallbackSpd > 0.0) {
+                if (maxAgeMs <= 0L || now - fallback.speedTestedAt <= maxAgeMs) {
+                    return SpeedEntry(fallbackSpd, fallback.speedTestedAt)
+                }
             }
         }
         return null
+    }
+
+    fun getSpeed(node: VpnNode): Double? {
+        return getSpeedWithTimestamp(node, maxAgeMs = 0L)?.speedMBs
     }
 
     fun saveSpeed(node: VpnNode, speedMBs: Double) {
