@@ -7,7 +7,7 @@
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="AsanVPN">
   <meta name="theme-color" content="#0B1120" id="meta-theme-color">
-  <title>آسان وی‌پی‌ان | نسخه آیفون</title>
+  <title>آسان وی‌پی‌ان | آیفون و ویندوز</title>
   <link rel="manifest" href="/ios/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/ios/icon.svg">
   <link rel="icon" type="image/svg+xml" href="/ios/icon.svg">
@@ -347,6 +347,39 @@
     }
 
     /* Client app cards */
+    .platform-switch {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 6px;
+      padding: 5px;
+      border-radius: 16px;
+      background: var(--well);
+      border: 1px solid var(--border);
+      box-shadow: inset 0 1px 2px rgba(0,0,0,0.18);
+    }
+
+    .plat-btn {
+      height: 40px;
+      border: none;
+      border-radius: 12px;
+      background: transparent;
+      color: var(--text-2);
+      font-size: 13px;
+      font-weight: 800;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: all 0.16s ease;
+    }
+
+    .plat-btn.active {
+      background: linear-gradient(135deg, #10B981, #0EA5E9);
+      color: #FFFFFF;
+      box-shadow: 0 6px 16px rgba(16, 185, 129, 0.3);
+    }
+
     .apps-list {
       display: flex;
       flex-direction: column;
@@ -646,7 +679,7 @@
         </div>
         <div>
           <div class="brand-title">آسان وی‌پی‌ان</div>
-          <div class="brand-sub">نسخه هوشمند آیفون</div>
+          <div class="brand-sub">دریافت اشتراک برای آیفون و ویندوز</div>
         </div>
       </div>
       <div class="top-actions">
@@ -668,8 +701,8 @@
         <img src="/ios/icon.svg" alt="AsanVPN" width="72" height="72" style="display:block">
       </div>
       <div>
-        <div class="pin-title">ورود به حساب آیفون</div>
-        <div class="pin-desc">کد اختصاصی ۸ یا ۱۰ رقمی خود را وارد کنید تا لینک هوشمند شما به برنامه آیفون اضافه شود.</div>
+        <div class="pin-title">ورود به حساب آیفون و ویندوز</div>
+        <div class="pin-desc">کد اختصاصی ۸ یا ۱۰ رقمی خود را وارد کنید تا لینک هوشمند شما به برنامه آیفون یا ویندوز اضافه شود.</div>
       </div>
       <input
         id="pin-input"
@@ -715,13 +748,19 @@
 
       <div id="inactive-warn" class="warn-box hidden"></div>
 
+      <!-- Platform Switcher (iOS / Windows) -->
+      <div class="platform-switch" role="tablist" aria-label="انتخاب سیستم‌عامل">
+        <button type="button" class="plat-btn active" id="plat-ios" data-platform="ios">🍎 آیفون (iOS)</button>
+        <button type="button" class="plat-btn" id="plat-windows" data-platform="windows">💻 ویندوز (Windows)</button>
+      </div>
+
       <!-- Apps header -->
       <div class="sec-head">
-        <div class="sec-title">اتصال خودکار با یک لمس</div>
+        <div class="sec-title" id="sec-platform-title">برنامه‌های آیفون — اتصال با یک لمس</div>
         <div class="sec-meta" id="node-count-badge">— سرور آماده</div>
       </div>
 
-      <!-- 3 Smart Auto-Select Apps -->
+      <!-- Platform-specific Smart Auto-Select Apps -->
       <div class="apps-list" id="apps-list"></div>
 
       <!-- Install PWA button (auto-hidden when already standalone) -->
@@ -792,17 +831,21 @@
       const STORAGE_PIN = 'asan_ios_pin';
       const STORAGE_THEME = 'asan_ios_theme';
       const STORAGE_LAST_APP = 'asan_ios_last_app';
+      const STORAGE_PLATFORM = 'asan_ios_platform';
 
-      // Live-verified Apple App Store IDs (checked via itunes.apple.com API)
-      const IOS_APPS = [
+      // Live-verified Apple App Store IDs (iOS) & official GitHub release downloads (Windows)
+      const ALL_APPS = [
         {
           id: 'hiddify',
           name: 'Hiddify',
+          platforms: ['ios', 'windows'],
           badge: 'پیشنهادی',
           badgeClass: 'pill-jade',
           desc: 'انتخاب خودکار سریع‌ترین سرور • متن‌باز و بدون تبلیغات',
+          descWin: 'نسخه رسمی ویندوز • انتخاب خودکار سریع‌ترین سرور',
           color: 'linear-gradient(135deg, #2563EB, #06B6D4)',
           storeUrl: 'https://apps.apple.com/us/app/hiddify-proxy-vpn/id6596777532',
+          winStoreUrl: 'https://github.com/hiddify/hiddify-app/releases/latest',
           // Hiddify import/ expects raw un-encoded https:// URL in path (percent-encoding triggers "No host specified in URI")
           deepLink: (subUrl) => `hiddify://import/${subUrl}#AsanVPN`,
           svg: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L4 14h7l-1 8 10-12h-7l0-8z"/></svg>'
@@ -810,17 +853,21 @@
         {
           id: 'karing',
           name: 'Karing',
+          platforms: ['ios', 'windows'],
           badge: 'هوشمند',
           badgeClass: 'pill-sky',
           desc: 'تست خودکار پینگ و انتخاب بهترین لینک • سازگار با همه پنل‌ها',
+          descWin: 'نسخه رسمی ویندوز • تست خودکار پینگ و مسیریابی هوشمند',
           color: 'linear-gradient(135deg, #7C3AED, #0EA5E9)',
           storeUrl: 'https://apps.apple.com/us/app/karing/id6472431552',
+          winStoreUrl: 'https://github.com/KaringX/karing/releases/latest',
           deepLink: (subUrl) => `karing://install-config?url=${encodeURIComponent(subUrl)}&name=AsanVPN`,
           svg: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8"/><path d="M12 8v4l3 2"/></svg>'
         },
         {
           id: 'v2box',
           name: 'V2Box',
+          platforms: ['ios'], // iOS only — hidden on Windows!
           badge: 'محبوب',
           badgeClass: 'pill-amber',
           desc: 'ساده، سبک و پایدار • پشتیبانی کامل از VLESS و VMess',
@@ -830,6 +877,14 @@
           svg: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8l-9-5-9 5v8l9 5 9-5V8z"/><path d="M3 8l9 5 9-5"/><path d="M12 13v8"/></svg>'
         }
       ];
+
+      function detectInitialPlatform() {
+        const saved = localStorage.getItem(STORAGE_PLATFORM);
+        if (saved === 'ios' || saved === 'windows') return saved;
+        return /Windows/i.test(navigator.userAgent || '') ? 'windows' : 'ios';
+      }
+
+      let currentPlatform = detectInitialPlatform();
 
       let currentPin = '';
       let currentSubUrl = '';
@@ -958,9 +1013,14 @@
         setTimeout(() => {
           cleanup();
           if (!didHide && !document.hidden) {
+            const isWin = currentPlatform === 'windows';
+            const dlUrl = isWin ? (app.winStoreUrl || app.storeUrl) : app.storeUrl;
             $('fb-title').textContent = `باز کردن در ${app.name}`;
-            $('fb-desc').textContent = `اگر ${app.name} روی آیفون شما نصب است، گزینه Open را لمس کنید؛ در غیر این صورت می‌توانید آن را رایگان از App Store نصب کنید.`;
-            $('fb-store-link').href = app.storeUrl;
+            $('fb-desc').textContent = isWin
+              ? `اگر ${app.name} روی ویندوز شما نصب نیست، از دکمه زیر نسخه رسمی Windows را دانلود کنید و سپس دوباره دکمه «اتصال» را بزنید.`
+              : `اگر ${app.name} روی آیفون شما نصب است، گزینه Open را لمس کنید؛ در غیر این صورت می‌توانید آن را رایگان از App Store نصب کنید.`;
+            $('fb-store-link').textContent = isWin ? `دانلود ${app.name} برای ویندوز` : 'دانلود رایگان از App Store';
+            $('fb-store-link').href = dlUrl;
             $('sheet-fallback').classList.remove('hidden');
           }
         }, 1600);
@@ -974,25 +1034,50 @@
         if (e.target === $('sheet-fallback')) $('sheet-fallback').classList.add('hidden');
       });
 
-      // Install Web App button (hidden when already opened from Home Screen)
+      // Install Web App button (shown only on iOS when not standalone)
       const isStandalone = window.navigator.standalone === true ||
         (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches);
-      if (!isStandalone) {
-        $('btn-install-pwa').classList.remove('hidden');
+      function syncPwaBannerVisibility() {
+        if (!isStandalone && currentPlatform === 'ios') {
+          $('btn-install-pwa').classList.remove('hidden');
+        } else {
+          $('btn-install-pwa').classList.add('hidden');
+        }
       }
+      syncPwaBannerVisibility();
       $('btn-install-pwa').addEventListener('click', () => $('sheet-pwa').classList.remove('hidden'));
       $('pwa-close-btn').addEventListener('click', () => $('sheet-pwa').classList.add('hidden'));
       $('sheet-pwa').addEventListener('click', (e) => {
         if (e.target === $('sheet-pwa')) $('sheet-pwa').classList.add('hidden');
       });
 
+      function setPlatform(plat) {
+        currentPlatform = plat === 'windows' ? 'windows' : 'ios';
+        localStorage.setItem(STORAGE_PLATFORM, currentPlatform);
+        $('plat-ios').classList.toggle('active', currentPlatform === 'ios');
+        $('plat-windows').classList.toggle('active', currentPlatform === 'windows');
+        $('sec-platform-title').textContent = currentPlatform === 'windows'
+          ? 'برنامه‌های ویندوز — اتصال با یک کلیک'
+          : 'برنامه‌های آیفون — اتصال با یک لمس';
+        syncPwaBannerVisibility();
+        renderApps();
+      }
+      $('plat-ios').addEventListener('click', () => setPlatform('ios'));
+      $('plat-windows').addEventListener('click', () => setPlatform('windows'));
+      setPlatform(currentPlatform);
+
       function renderApps() {
         const lastId = localStorage.getItem(STORAGE_LAST_APP);
-        const ordered = [...IOS_APPS].sort((a, b) => (a.id === lastId ? -1 : b.id === lastId ? 1 : 0));
+        const filtered = ALL_APPS.filter((a) => a.platforms.includes(currentPlatform));
+        const ordered = [...filtered].sort((a, b) => (a.id === lastId ? -1 : b.id === lastId ? 1 : 0));
+        const isWin = currentPlatform === 'windows';
         const list = $('apps-list');
         list.innerHTML = '';
         for (const app of ordered) {
           const isLast = app.id === lastId;
+          const dlUrl = isWin ? (app.winStoreUrl || app.storeUrl) : app.storeUrl;
+          const dlTitle = isWin ? `دانلود ${app.name} برای ویندوز` : `دانلود ${app.name} از App Store`;
+          const subDesc = isWin ? (app.descWin || app.desc) : app.desc;
           const card = document.createElement('div');
           card.className = 'app-card' + (isLast ? ' pinned' : '');
           card.innerHTML = `
@@ -1002,10 +1087,10 @@
                 <span class="app-name">${app.name}</span>
                 <span class="pill ${isLast ? 'pill-jade' : app.badgeClass}">${isLast ? 'آخرین برنامه' : app.badge}</span>
               </div>
-              <div class="app-sub">${app.desc}</div>
+              <div class="app-sub">${subDesc}</div>
             </div>
             <div class="app-actions">
-              <a class="store-mini" href="${app.storeUrl}" target="_blank" rel="noopener" title="App Store" aria-label="دانلود ${app.name}">
+              <a class="store-mini" href="${dlUrl}" target="_blank" rel="noopener" title="${dlTitle}" aria-label="${dlTitle}">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12"/><polyline points="7 10 12 15 17 10"/><path d="M5 20h14"/></svg>
               </a>
               <button class="open-chip" type="button">اتصال</button>
