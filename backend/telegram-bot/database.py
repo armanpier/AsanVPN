@@ -150,6 +150,7 @@ DEFAULT_SETTINGS = {
     "shop_round_to_toman": "1000",
     "shop_min_profit_toman": "0",
     "shop_low_balance_usd": str(SHOP_LOW_BALANCE_USD),
+    "ui_menu_style": "inline",  # 'inline' (ProdSeller-style) or 'classic' (persistent reply keyboard)
 }
 
 class BotDatabase:

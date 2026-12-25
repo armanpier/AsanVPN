@@ -26,6 +26,38 @@ PAGE_SIZE = 8
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 PERSIAN_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
 
+# Smart category grouping rules matching ProdSeller's clean folder-style inline UI
+SHOP_GROUP_RULES = [
+    ("claude", "Claude AI", "🧠", ("api claude",)),
+    ("codex", "ChatGPT Codex", "🤖", ("codex",)),
+    ("chatgpt", "ChatGPT", "🤖", ("chatgpt",)),
+    ("elevenlabs", "ElevenLabs API", "🎙", ("elevenlabs",)),
+    ("notion", "Notion", "📝", ("notion",)),
+    ("autodesk", "Autodesk", "📐", ("autodesk",)),
+    ("capcut", "CapCut Pro", "🎬", ("capcut",)),
+    ("muse", "Muse AI", "✨", ("muse",)),
+    ("vidiq", "vidIQ", "📊", ("vidiq",)),
+    ("canva", "Canva", "🎨", ("canva",)),
+    ("adobe_pdf", "Adobe & PDF", "📄", ("adobe acrobat", "ilovepdf", "pdf2go")),
+]
+
+
+def _classify_shop_group(prod: dict) -> Optional[tuple]:
+    name_l = str(prod.get("upstream_name") or "").lower()
+    for key, label, icon, keywords in SHOP_GROUP_RULES:
+        if any(k in name_l for k in keywords):
+            return (key, label, icon)
+    return None
+
+
+def _short_price_toman(amount: int) -> str:
+    if amount >= 1_000_000:
+        val = amount / 1_000_000
+        return f"{val:.2f}".rstrip("0").rstrip(".") + "M ت"
+    if amount >= 1_000:
+        return f"{amount // 1_000:,}k ت"
+    return f"{amount:,} ت"
+
 # In-memory wizard states for shop flows (keyed by telegram user_id)
 SHOP_USER_STATES: dict = {}
 SHOP_ADMIN_STATES: dict = {}
@@ -285,6 +317,11 @@ class ShopController:
                 await update.message.reply_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
             return
 
+        ui_style = await self.db.get_setting("ui_menu_style", "inline")
+        if ui_style == "inline":
+            await self._show_grouped_shop_home(update, products, settings)
+            return
+
         total_pages = max(1, (len(products) + PAGE_SIZE - 1) // PAGE_SIZE)
         page = max(0, min(page, total_pages - 1))
         chunk = products[page * PAGE_SIZE : (page + 1) * PAGE_SIZE]
@@ -321,6 +358,103 @@ class ShopController:
             await update.callback_query.edit_message_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
         else:
             await update.message.reply_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+
+    async def _show_grouped_shop_home(self, update: Update, products: list, settings: dict):
+        """ProdSeller-inspired clean grouped inline storefront: blue folders for multi-plan families, green direct buttons for single items."""
+        groups: dict = {}
+        group_meta: dict = {}
+        singles: list = []
+
+        for p in products:
+            g = _classify_shop_group(p)
+            if g:
+                g_key, g_label, g_icon = g
+                groups.setdefault(g_key, []).append(p)
+                group_meta[g_key] = (g_label, g_icon)
+            else:
+                singles.append(p)
+
+        # Any group with only 1 available item promotes cleanly as a direct green button
+        for g_key in list(groups.keys()):
+            if len(groups[g_key]) == 1:
+                singles.append(groups.pop(g_key)[0])
+
+        rows = []
+        for g_key, g_items in sorted(groups.items(), key=lambda kv: (-len(kv[1]), group_meta[kv[0]][0])):
+            g_label, g_icon = group_meta[g_key]
+            min_price = min(self.price_for_product(x, settings)["sell_toman"] for x in g_items)
+            rows.append([InlineKeyboardButton(
+                f"{g_icon} {g_label} ▸ {len(g_items)} پلن (از {_short_price_toman(min_price)}) »",
+                callback_data=f"shop_grp:{g_key}",
+                style="primary",
+            )])
+
+        for p in sorted(singles, key=lambda x: self.price_for_product(x, settings)["sell_toman"]):
+            pricing = self.price_for_product(p, settings)
+            tag = "📧" if p.get("requires_email_activation") else "🟢"
+            rows.append([InlineKeyboardButton(
+                f"{tag} {_short_label(_product_title(p), 28)} | {_short_price_toman(pricing['sell_toman'])}",
+                callback_data=f"shop_item:{p['product_id']}",
+                style="success",
+            )])
+
+        rows.append([
+            InlineKeyboardButton("📦 سفارش‌های من", callback_data="shop_my_orders"),
+            InlineKeyboardButton("🎫 پشتیبانی", callback_data="sup_new:shop"),
+        ])
+        rows.append([
+            InlineKeyboardButton("« بازگشت", callback_data="back_to_home"),
+            InlineKeyboardButton("🔄 بروزرسانی", callback_data="shop_refresh", style="success"),
+        ])
+
+        text = (
+            "🛍 <b>محصولات موجود فروشگاه دیجیتال</b>\n"
+            f"📦 <b>{len(products)}</b> محصول موجود  •  🔵 دسته‌بندی‌ها  •  🟢 خرید مستقیم\n\n"
+            "👇 محصول یا دسته‌بندی مورد نظر را انتخاب کنید:"
+        )
+        kb = InlineKeyboardMarkup(rows)
+        if update.callback_query:
+            await update.callback_query.edit_message_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+        else:
+            await update.message.reply_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+
+    async def show_group_products(self, update: Update, context: ContextTypes.DEFAULT_TYPE, group_key: str):
+        q = update.callback_query
+        await q.answer()
+        settings = await self.get_pricing_settings()
+        products = await self.db.list_shop_products(enabled_only=True, in_stock_only=True)
+        matched = []
+        g_label, g_icon = group_key, "📦"
+        for p in products:
+            g = _classify_shop_group(p)
+            if g and g[0] == group_key:
+                matched.append(p)
+                g_label, g_icon = g[1], g[2]
+        if not matched:
+            await q.edit_message_text(
+                "❌ محصول موجودی در این دسته‌بندی یافت نشد.",
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("« بازگشت به فروشگاه", callback_data="shop_home:0")]]),
+            )
+            return
+        matched.sort(key=lambda x: self.price_for_product(x, settings)["sell_toman"])
+        rows = []
+        for p in matched:
+            pricing = self.price_for_product(p, settings)
+            tag = "📧" if p.get("requires_email_activation") else "🟢"
+            rows.append([InlineKeyboardButton(
+                f"{tag} {_short_label(_product_title(p), 30)} | {_short_price_toman(pricing['sell_toman'])}",
+                callback_data=f"shop_item:{p['product_id']}",
+                style="success",
+            )])
+        rows.append([
+            InlineKeyboardButton("« بازگشت به دسته‌ها", callback_data="shop_home:0"),
+            InlineKeyboardButton("🔄 بروزرسانی", callback_data=f"shop_grp:{group_key}", style="success"),
+        ])
+        text = (
+            f"{g_icon} <b>{g_label}</b> — {len(matched)} پلن موجود\n\n"
+            "👇 پلن مورد نظر را انتخاب کنید:"
+        )
+        await q.edit_message_text(text, reply_markup=InlineKeyboardMarkup(rows), parse_mode=ParseMode.HTML)
 
     async def show_product_detail(self, update: Update, context: ContextTypes.DEFAULT_TYPE, product_id: str):
         q = update.callback_query
@@ -1077,6 +1211,17 @@ class ShopController:
             page = int(data.split(":")[1]) if ":" in data and data.split(":")[1].isdigit() else 0
             await q.answer()
             await self.show_shop_home(update, context, page=page)
+        elif data == "shop_refresh":
+            await q.answer("در حال بروزرسانی موجودی...")
+            if self.ps.is_configured:
+                try:
+                    items = await self.ps.list_products(force_refresh=True)
+                    await self.db.upsert_shop_products_from_upstream(items)
+                except Exception as e:
+                    logger.warning(f"[Shop] Refresh failed: {e}")
+            await self.show_shop_home(update, context, page=0)
+        elif data.startswith("shop_grp:"):
+            await self.show_group_products(update, context, data.split(":", 1)[1])
         elif data.startswith("shop_item:"):
             await self.show_product_detail(update, context, data.split(":", 1)[1])
         elif data.startswith("shop_buy:"):

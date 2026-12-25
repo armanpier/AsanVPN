@@ -19,7 +19,7 @@ except ImportError:
     tg_mod = types.ModuleType("telegram")
     tg_mod.InlineKeyboardButton = lambda text, **kw: SimpleNamespace(text=text, **kw)
     tg_mod.InlineKeyboardMarkup = lambda inline_keyboard: SimpleNamespace(inline_keyboard=inline_keyboard)
-    for attr in ("Update", "ReplyKeyboardMarkup", "KeyboardButton", "BotCommand",
+    for attr in ("Update", "ReplyKeyboardMarkup", "ReplyKeyboardRemove", "KeyboardButton", "BotCommand",
                  "BotCommandScopeDefault", "BotCommandScopeChat", "MenuButtonCommands"):
         setattr(tg_mod, attr, type(attr, (), {"__init__": lambda self, *a, **kw: None}))
     tg_const = types.ModuleType("telegram.constants")
@@ -346,6 +346,44 @@ class ShopTests(unittest.IsolatedAsyncioTestCase):
         kb = self.bot.sent[-1]["kwargs"]["reply_markup"]
         callbacks = [btn.callback_data for row in kb.inline_keyboard for btn in row if hasattr(btn, "callback_data")]
         self.assertIn("shop_guide:p_canva", callbacks)
+
+    async def test_grouped_inline_shop_vs_classic_toggle(self):
+        await self.db.upsert_shop_products_from_upstream([
+            {"id": "c1", "name": "API CLAUDE 10M", "price": 0.65, "inStock": True},
+            {"id": "c2", "name": "API CLAUDE 50M", "price": 2.20, "inStock": True},
+            {"id": "s1", "name": "Zoom Pro 14D", "price": 0.60, "inStock": True},
+        ])
+        for pid in ("c1", "c2", "s1"):
+            await self.db.toggle_shop_product_enabled(pid, enabled=1)
+
+        # Inline mode: groups Claude (2 plans) into blue folder, Zoom as direct green button
+        await self.db.set_setting("ui_menu_style", "inline")
+        cap_inline = {}
+        fq = SimpleNamespace(
+            data="shop_home:0",
+            from_user=SimpleNamespace(id=777),
+            answer=AsyncMock(),
+            edit_message_text=AsyncMock(side_effect=lambda text, **kw: cap_inline.update({"text": text, **kw})),
+        )
+        await self.ctrl.show_shop_home(SimpleNamespace(callback_query=fq, effective_user=fq.from_user), SimpleNamespace(bot=self.bot))
+        cbs_inline = [b.callback_data for row in cap_inline["reply_markup"].inline_keyboard for b in row if hasattr(b, "callback_data")]
+        self.assertIn("shop_grp:claude", cbs_inline)
+        self.assertIn("shop_item:s1", cbs_inline)
+        self.assertNotIn("shop_item:c1", cbs_inline)
+
+        # Classic mode: flat direct buttons (reversible!)
+        await self.db.set_setting("ui_menu_style", "classic")
+        cap_classic = {}
+        fq2 = SimpleNamespace(
+            data="shop_home:0",
+            from_user=SimpleNamespace(id=777),
+            answer=AsyncMock(),
+            edit_message_text=AsyncMock(side_effect=lambda text, **kw: cap_classic.update({"text": text, **kw})),
+        )
+        await self.ctrl.show_shop_home(SimpleNamespace(callback_query=fq2, effective_user=fq2.from_user), SimpleNamespace(bot=self.bot))
+        cbs_classic = [b.callback_data for row in cap_classic["reply_markup"].inline_keyboard for b in row if hasattr(b, "callback_data")]
+        self.assertIn("shop_item:c1", cbs_classic)
+        self.assertNotIn("shop_grp:claude", cbs_classic)
 
 
 if __name__ == "__main__":

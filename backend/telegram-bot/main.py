@@ -15,6 +15,7 @@ from telegram import (
     InlineKeyboardMarkup,
     InlineKeyboardButton,
     ReplyKeyboardMarkup,
+    ReplyKeyboardRemove,
     KeyboardButton,
     BotCommand,
     BotCommandScopeDefault,
@@ -66,6 +67,58 @@ ADMIN_STATES = {}
 
 def is_admin(user_id: int) -> bool:
     return db.is_admin(user_id)
+
+def get_inline_main_menu(user_id: int) -> InlineKeyboardMarkup:
+    """ProdSeller-inspired clean 2-column colored inline main menu (reversible via admin toggle)."""
+    rows = [
+        [
+            InlineKeyboardButton("🛍 فروشگاه اکانت و API", callback_data="shop_home:0", style="success"),
+            InlineKeyboardButton("🛒 خرید اشتراک جدید", callback_data="buy_new_plan", style="danger"),
+        ],
+        [
+            InlineKeyboardButton("🔄 تمدید و شارژ", callback_data="renew_flow"),
+            InlineKeyboardButton("📊 وضعیت اشتراک", callback_data="status_flow"),
+        ],
+        [
+            InlineKeyboardButton("🎁 تست رایگان", callback_data="claim_free_test"),
+            InlineKeyboardButton("🎁 شارژ دیگری", callback_data="charge_other_flow", style="primary"),
+        ],
+        [
+            InlineKeyboardButton("📥 دانلود اپ", callback_data="download_app_post"),
+            InlineKeyboardButton("💬 پشتیبانی و تیکت", callback_data="sup_home", style="danger"),
+        ],
+    ]
+    if is_admin(user_id):
+        rows.append([
+            InlineKeyboardButton("⚙️ پنل مدیریت هوشمند ربات", callback_data="admin_dashboard", style="primary")
+        ])
+    return InlineKeyboardMarkup(rows)
+
+
+async def send_inline_main_menu(update: Update, context: ContextTypes.DEFAULT_TYPE, edit: bool = False):
+    user = update.effective_user
+    text = (
+        "🏠 <b>منوی اصلی آسان وی‌پی‌ان (AsanVPN)</b>\n"
+        "✦ ━━━━━━━━━━━━━━━━━ ✦\n\n"
+        f"سلام <b>{html.escape(user.first_name or 'کاربر')}</b> عزیز! بخش مورد نظر خود را انتخاب کنید:"
+    )
+    kb = get_inline_main_menu(user.id)
+    if edit and update.callback_query:
+        try:
+            await update.callback_query.edit_message_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+            return
+        except BadRequest as e:
+            if "message is not modified" in str(e).lower():
+                return
+        except Exception:
+            pass
+    await context.bot.send_message(
+        chat_id=user.id,
+        text=text,
+        reply_markup=kb,
+        parse_mode=ParseMode.HTML,
+    )
+
 
 def get_main_keyboard(user_id: int):
     # Palette: Orange Pink (#FF6F52 -> danger), Glacial Depth (#004E64 -> primary)
@@ -193,14 +246,27 @@ async def start_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 parse_mode=ParseMode.HTML
             )
 
-    # Always refresh bottom persistent reply keyboard
+    # Render either new clean Inline Menu (removes persistent keyboard) or classic persistent ReplyKeyboard
     try:
-        await context.bot.send_message(
-            chat_id=chat_id,
-            text="👇 برای دسترسی سریع، از منوی زیر یا دکمه <b>[ ☰ منو ]</b> استفاده فرمایید:",
-            reply_markup=get_main_keyboard(user.id),
-            parse_mode=ParseMode.HTML
-        )
+        ui_style = await db.get_setting("ui_menu_style", "inline")
+        if ui_style == "inline":
+            try:
+                rm_msg = await context.bot.send_message(
+                    chat_id=chat_id,
+                    text="✨",
+                    reply_markup=ReplyKeyboardRemove(),
+                )
+                await rm_msg.delete()
+            except Exception:
+                pass
+            await send_inline_main_menu(update, context, edit=False)
+        else:
+            await context.bot.send_message(
+                chat_id=chat_id,
+                text="👇 برای دسترسی سریع، از منوی زیر یا دکمه <b>[ ☰ منو ]</b> استفاده فرمایید:",
+                reply_markup=get_main_keyboard(user.id),
+                parse_mode=ParseMode.HTML
+            )
     except Exception as e:
         logger.error(f"Failed to send main keyboard prompt: {e}")
 
@@ -1232,6 +1298,13 @@ async def show_admin_dashboard(update: Update, context: ContextTypes.DEFAULT_TYP
         [
             InlineKeyboardButton(f"🎫 تیکت‌های پشتیبانی ({open_tickets_cnt})", callback_data="sup_adm_list:open"),
             InlineKeyboardButton("🔙 بازگشت به منوی کاربری", callback_data="admin_exit")
+        ],
+        [
+            InlineKeyboardButton(
+                "🎨 سبک منو: جدید (Inline) ⇄ قدیمی" if (await db.get_setting("ui_menu_style", "inline")) == "inline" else "🎨 سبک منو: قدیمی (ثابت) ⇄ جدید",
+                callback_data="admin_toggle_ui_style",
+                style="primary"
+            )
         ]
     ]
 
@@ -2345,6 +2418,29 @@ async def admin_callback_router(update: Update, context: ContextTypes.DEFAULT_TY
 
     if data == "admin_dashboard":
         await show_admin_dashboard(update, context)
+        return
+
+    if data == "admin_toggle_ui_style":
+        cur_style = await db.get_setting("ui_menu_style", "inline")
+        new_style = "classic" if cur_style == "inline" else "inline"
+        await db.set_setting("ui_menu_style", new_style)
+        lbl = "جدید (Inline — شبیه ProdSeller)" if new_style == "inline" else "قدیمی (دکمه‌های ثابت پایین صفحه)"
+        await query.answer(f"سبک منو تغییر کرد به: {lbl}", show_alert=True)
+        await show_admin_dashboard(update, context)
+        # Immediately refresh admin's keyboard so they feel the switch right away!
+        if new_style == "classic":
+            await context.bot.send_message(
+                chat_id=user_id,
+                text="✅ سبک قدیمی (دکمه‌های ثابت پایین صفحه) دوباره فعال شد.",
+                reply_markup=get_main_keyboard(user_id),
+            )
+        else:
+            try:
+                rm = await context.bot.send_message(chat_id=user_id, text="✨", reply_markup=ReplyKeyboardRemove())
+                await rm.delete()
+            except Exception:
+                pass
+            await send_inline_main_menu(update, context, edit=False)
         return
 
     if data == "admin_panels_menu":
@@ -3779,7 +3875,11 @@ async def setup_bot_commands(application: Application):
 async def back_to_home_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
-    await start_handler(update, context)
+    ui_style = await db.get_setting("ui_menu_style", "inline")
+    if ui_style == "inline":
+        await send_inline_main_menu(update, context, edit=True)
+    else:
+        await start_handler(update, context)
 
 def build_app() -> Application:
     if not BOT_TOKEN:
