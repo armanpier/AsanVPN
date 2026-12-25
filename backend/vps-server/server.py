@@ -1476,6 +1476,8 @@ def _sync_xui_client_membership(
                     c["totalGB"] = total_gb
                     c["expiryTime"] = expiry_ms
                     c["enable"] = bool(enable_int)
+                    if comment:
+                        c["comment"] = merge_xui_comment(c.get("comment") or "", comment)
                     if not resolved_sub_id and c.get("subId"):
                         resolved_sub_id = c.get("subId")
                     elif resolved_sub_id and not c.get("subId"):
@@ -1515,6 +1517,22 @@ def _sync_xui_client_membership(
             logging.warning(f"[3X-UI Sync] Inbound {inb_id} settings update error: {json_err}")
 
     return resolved_sub_id, structural_changed
+
+
+def merge_xui_comment(existing_comment: str, panel_note: str) -> str:
+    """Preserves any manual admin note while ensuring AsanVPN:<pin> is searchable in 3X-UI."""
+    cur = str(existing_comment or "").strip()
+    note = str(panel_note or "").strip()
+    if not note:
+        return cur
+    if not cur:
+        return note
+    pin_tag = note.split(";", 1)[0].strip()  # AsanVPN:<pin>
+    if pin_tag in cur:
+        if ";tg:" in note and ";tg:" not in cur:
+            return re.sub(re.escape(pin_tag) + r"(?!\d)", note, cur, count=1)
+        return cur
+    return f"{cur} | {note}"
 
 
 def sync_3xui_sqlite(user_data, allow_create: bool = False, force_disable: bool = False):
@@ -1684,7 +1702,7 @@ def sync_3xui_sqlite(user_data, allow_create: bool = False, force_disable: bool 
             target_expiry = 0
 
             for email in matched_emails:
-                cur.execute("SELECT id, sub_id, uuid, expiry_time, total_gb, enable FROM clients WHERE email = ?", (email,))
+                cur.execute("SELECT id, sub_id, uuid, expiry_time, total_gb, enable, comment FROM clients WHERE email = ?", (email,))
                 c_row = cur.fetchone()
                 existing_cid = c_row[0] if c_row else None
                 existing_sub_id = c_row[1] if c_row else None
@@ -1692,6 +1710,8 @@ def sync_3xui_sqlite(user_data, allow_create: bool = False, force_disable: bool 
                 existing_c_exp = c_row[3] if c_row else 0
                 existing_c_tot = c_row[4] if c_row else 0
                 existing_c_en = c_row[5] if c_row else None
+                existing_c_comment = c_row[6] if c_row else ""
+                xui_comment = merge_xui_comment(existing_c_comment, build_panel_note(user_data) or f"AsanVPN:{pin}")
 
                 cur.execute("SELECT expiry_time, total, up, down FROM client_traffics WHERE email = ?", (email,))
                 t_row = cur.fetchone()
@@ -1740,8 +1760,8 @@ def sync_3xui_sqlite(user_data, allow_create: bool = False, force_disable: bool 
 
                 try:
                     cur.execute(
-                        "UPDATE clients SET total_gb = ?, expiry_time = ?, enable = ?, updated_at = ? WHERE email = ?",
-                        (target_total, target_expiry, eff_active, now_ms, email),
+                        "UPDATE clients SET total_gb = ?, expiry_time = ?, enable = ?, comment = ?, updated_at = ? WHERE email = ?",
+                        (target_total, target_expiry, eff_active, xui_comment, now_ms, email),
                     )
                 except Exception as c_up_err:
                     logging.warning(f"[3X-UI Sync] Warning updating clients table: {c_up_err}")
@@ -1755,7 +1775,7 @@ def sync_3xui_sqlite(user_data, allow_create: bool = False, force_disable: bool 
                     email=email,
                     client_uuid=existing_uuid,
                     sub_id=existing_sub_id,
-                    comment="",
+                    comment=xui_comment,
                     total_gb=target_total,
                     expiry_ms=target_expiry,
                     enable_int=eff_active,

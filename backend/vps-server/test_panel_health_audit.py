@@ -341,6 +341,23 @@ class PanelHealthAuditTests(unittest.TestCase):
             self.assertEqual(len(sent_msgs), 3)
             self.assertIn("رفع شد", sent_msgs[2])
 
+    def test_merge_xui_comment_preserves_notes_and_adds_full_pin(self):
+        self.assertEqual(server.merge_xui_comment("", "AsanVPN:22858950"), "AsanVPN:22858950")
+        self.assertEqual(
+            server.merge_xui_comment("VIP owner", "AsanVPN:22858950"),
+            "VIP owner | AsanVPN:22858950",
+        )
+        # Idempotent when tag already present
+        self.assertEqual(
+            server.merge_xui_comment("VIP owner | AsanVPN:22858950", "AsanVPN:22858950"),
+            "VIP owner | AsanVPN:22858950",
+        )
+        # Enriches existing tag with tg id without duplicating
+        self.assertEqual(
+            server.merge_xui_comment("AsanVPN:22858950", "AsanVPN:22858950;tg:12345"),
+            "AsanVPN:22858950;tg:12345",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
