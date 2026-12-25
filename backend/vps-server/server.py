@@ -2768,6 +2768,23 @@ def sync_rebecca_user(panel, user_data, safe_name, pin, traffic_total_bytes, exp
         if c and c not in cand_names and not pqs.is_conflicting_pin_username(c, pin):
             cand_names.append(c)
 
+    def _search_user_by_username(target_uname: str):
+        if not target_uname:
+            return None
+        try:
+            s_url = f"{base_url}/api/users?search={urllib.parse.quote(target_uname)}"
+            req_s = urllib.request.Request(s_url, headers=headers)
+            with urllib.request.urlopen(req_s, timeout=8, context=INSECURE_SSL_CTX) as res_s:
+                if res_s.status == 200:
+                    payload = json.loads(res_s.read().decode("utf-8"))
+                    rows = payload.get("users") if isinstance(payload, dict) else []
+                    for row in (rows or []):
+                        if isinstance(row, dict) and str(row.get("username") or "").strip().lower() == target_uname.strip().lower():
+                            return row
+        except Exception as se:
+            logging.warning(f"[Rebecca] search fallback for {target_uname} error: {se}")
+        return None
+
     existing_item = None
     for cand in cand_names:
         try:
@@ -2778,6 +2795,14 @@ def sync_rebecca_user(panel, user_data, safe_name, pin, traffic_total_bytes, exp
                     break
         except urllib.error.HTTPError as he:
             if he.code == 404:
+                continue
+            if he.code == 409:
+                # Rebecca returns HTTP 409 ("Username has been reassigned. Use the user ID.")
+                # Resolve the active record via /api/users?search={cand} and operate via /api/users/by-id/{id}.
+                found = _search_user_by_username(cand)
+                if found:
+                    existing_item = found
+                    break
                 continue
             logging.warning(f"[Rebecca] GET user {cand} error: {he}")
         except Exception as e:
@@ -2804,6 +2829,7 @@ def sync_rebecca_user(panel, user_data, safe_name, pin, traffic_total_bytes, exp
 
     if existing_item and isinstance(existing_item, dict):
         matched_uname = str(existing_item.get("username") or cand_names[0]).strip()
+        matched_id = existing_item.get("id")
         used_traffic = max(0, safe_int(existing_item.get("used_traffic"), 0))
         sub_url = _extract_sub(existing_item)
         if force_disable:
@@ -2817,27 +2843,38 @@ def sync_rebecca_user(panel, user_data, safe_name, pin, traffic_total_bytes, exp
                 "expire": eff_expire,
                 "note": note_val,
             }
-        try:
-            req_put = urllib.request.Request(
-                f"{base_url}/api/user/{urllib.parse.quote(matched_uname)}",
-                data=json.dumps(put_body).encode("utf-8"),
-                headers=headers,
-                method="PUT",
-            )
-            with urllib.request.urlopen(req_put, timeout=8, context=INSECURE_SSL_CTX) as res_put:
-                if res_put.status == 200:
-                    updated_obj = json.loads(res_put.read().decode("utf-8"))
-                    sub_url = _extract_sub(updated_obj) or sub_url
-                    used_traffic = max(used_traffic, safe_int(updated_obj.get("used_traffic"), 0))
-        except urllib.error.HTTPError as pe:
-            err_body = ""
+        put_urls = []
+        if matched_id is not None and str(matched_id).strip().isdigit():
+            put_urls.append(f"{base_url}/api/users/by-id/{int(matched_id)}")
+        put_urls.append(f"{base_url}/api/user/{urllib.parse.quote(matched_uname)}")
+
+        for put_url in put_urls:
             try:
-                err_body = pe.read().decode("utf-8", errors="replace")[:400]
-            except Exception:
-                pass
-            logging.warning(f"[Rebecca] PUT user {matched_uname} error: HTTP {pe.code} {err_body}")
-        except Exception as pe:
-            logging.warning(f"[Rebecca] PUT user {matched_uname} error: {pe}")
+                req_put = urllib.request.Request(
+                    put_url,
+                    data=json.dumps(put_body).encode("utf-8"),
+                    headers=headers,
+                    method="PUT",
+                )
+                with urllib.request.urlopen(req_put, timeout=8, context=INSECURE_SSL_CTX) as res_put:
+                    if res_put.status == 200:
+                        updated_obj = json.loads(res_put.read().decode("utf-8"))
+                        sub_url = _extract_sub(updated_obj) or sub_url
+                        used_traffic = max(used_traffic, safe_int(updated_obj.get("used_traffic"), 0))
+                        break
+            except urllib.error.HTTPError as pe:
+                if pe.code in (404, 405, 409) and put_url != put_urls[-1]:
+                    continue
+                err_body = ""
+                try:
+                    err_body = pe.read().decode("utf-8", errors="replace")[:400]
+                except Exception:
+                    pass
+                logging.warning(f"[Rebecca] PUT user {matched_uname} error: HTTP {pe.code} {err_body}")
+                break
+            except Exception as pe:
+                logging.warning(f"[Rebecca] PUT user {matched_uname} error: {pe}")
+                break
         return (sub_url, matched_uname, used_traffic)
 
     if not allow_create:
@@ -2906,6 +2943,36 @@ def sync_rebecca_user(panel, user_data, safe_name, pin, traffic_total_bytes, exp
             err_body = ce.read().decode("utf-8", errors="replace")[:400]
         except Exception:
             pass
+        if ce.code == 409:
+            found = _search_user_by_username(safe_name)
+            if found:
+                f_id = found.get("id")
+                f_uname = str(found.get("username") or safe_name).strip()
+                f_used = max(0, safe_int(found.get("used_traffic"), 0))
+                f_sub = _extract_sub(found)
+                if f_id is not None and str(f_id).strip().isdigit():
+                    upd_body = {"status": "disabled"} if force_disable else {
+                        "status": "active" if eff_active else "disabled",
+                        "data_limit": 0 if is_unlimited else pqs.compute_panel_target_limit(f_used, rem_target, False),
+                        "expire": eff_expire,
+                        "note": note_val,
+                    }
+                    try:
+                        req_upd = urllib.request.Request(
+                            f"{base_url}/api/users/by-id/{int(f_id)}",
+                            data=json.dumps(upd_body).encode("utf-8"),
+                            headers=headers,
+                            method="PUT",
+                        )
+                        with urllib.request.urlopen(req_upd, timeout=8, context=INSECURE_SSL_CTX) as res_upd:
+                            if res_upd.status == 200:
+                                u_obj = json.loads(res_upd.read().decode("utf-8"))
+                                f_sub = _extract_sub(u_obj) or f_sub
+                                f_used = max(f_used, safe_int(u_obj.get("used_traffic"), 0))
+                    except Exception as ue:
+                        logging.warning(f"[Rebecca] PUT by-id recovery for {f_uname} ({f_id}) error: {ue}")
+                logging.info(f"[Rebecca] Recovered existing user {f_uname} (id={f_id}) after POST 409")
+                return (f_sub, f_uname, f_used)
         logging.warning(f"[Rebecca] POST create user {safe_name} error: HTTP {ce.code} {err_body}")
     except Exception as ce:
         logging.warning(f"[Rebecca] POST create user {safe_name} error: {ce}")

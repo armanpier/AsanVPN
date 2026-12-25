@@ -182,3 +182,61 @@ def test_rebecca_create_disabled_and_error_logging(monkeypatch, caplog):
         res_400 = server.sync_rebecca_user(panel, u_dis, "u_bad", "55556666", 0, None, allow_create=True, force_disable=False)
     assert res_400 == ("", "", 0)
     assert "expire must be in future" in caplog.text
+
+
+def test_rebecca_reassigned_409_fallback_by_id(monkeypatch):
+    calls = []
+
+    def fake_urlopen(req, timeout=10, context=None):
+        body = json.loads(req.data.decode("utf-8")) if req.data else None
+        calls.append((req.get_method(), req.full_url, body))
+        if req.get_method() == "GET" and "/api/user/tg_2089538804" in req.full_url:
+            raise urllib.error.HTTPError(
+                req.full_url,
+                409,
+                "Conflict",
+                None,
+                io.BytesIO(b'{"detail":"Username has been reassigned. Use the user ID."}'),
+            )
+        if req.get_method() == "GET" and "/api/users?search=tg_2089538804" in req.full_url:
+            return _FakeResp({
+                "users": [
+                    {
+                        "id": 10662,
+                        "username": "tg_2089538804",
+                        "status": "active",
+                        "used_traffic": 900000000,
+                        "subscription_url": "/sub/fresh_tok",
+                    }
+                ],
+                "total": 1,
+            })
+        if req.get_method() == "PUT" and req.full_url.endswith("/api/users/by-id/10662"):
+            return _FakeResp({
+                "id": 10662,
+                "username": "tg_2089538804",
+                "status": "active",
+                "used_traffic": 900000000,
+                "subscription_url": "/sub/fresh_tok",
+            })
+        raise AssertionError(f"Unexpected call: {req.get_method()} {req.full_url}")
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    panel = {"id": "panel_rebecca_default", "url": "https://ultra.starzio.ir", "apiKey": "rk_abc", "serviceId": 1}
+    u_data = {
+        "pin": "2089538804",
+        "subscription_tier": "normal",
+        "traffic_total_bytes": 131774158067,
+        "traffic_remaining_bytes": 78192126682,
+        "active": True,
+        "remote_panel_mappings": {"panel_rebecca_default": {"username": "tg_2089538804"}},
+    }
+    sub, uname, used = server.sync_rebecca_user(
+        panel, u_data, "tg_2089538804", "2089538804", 131774158067, 1804556317, allow_create=True
+    )
+    assert sub == "https://ultra.starzio.ir/sub/fresh_tok"
+    assert uname == "tg_2089538804"
+    assert used == 900000000
+    assert any(c[0] == "PUT" and c[1].endswith("/api/users/by-id/10662") for c in calls)
+    assert not any(c[0] == "POST" for c in calls)
+
