@@ -42,6 +42,7 @@ from hooshpay import HooshPayClient
 from worker_client import WorkerClient
 from backup_manager import BackupManager
 from shop_handlers import ShopController
+from support_tickets import SupportTicketController
 
 # Logging
 logging.basicConfig(
@@ -55,6 +56,7 @@ hooshpay = HooshPayClient()
 worker = WorkerClient()
 backup_mgr = BackupManager()
 shop = ShopController(db=db, hooshpay=hooshpay)
+tickets = SupportTicketController(db=db)
 
 CHANNEL_BACKUP_ID = "-1004389472709"
 
@@ -1193,6 +1195,7 @@ async def show_admin_dashboard(update: Update, context: ContextTypes.DEFAULT_TYP
     USER_STATES.pop(user_id, None)
 
     stats = await db.get_stats()
+    open_tickets_cnt = await db.count_open_support_tickets()
     text = (
         "⚙️ <b>پنل مدیریت هوشمند آسان وی‌پی‌ان (AsanVPN Admin)</b>\n\n"
         f"👥 <b>تعداد کاربران:</b> {stats['total_users']:,} نفر\n"
@@ -1200,7 +1203,8 @@ async def show_admin_dashboard(update: Update, context: ContextTypes.DEFAULT_TYP
         f"✅ <b>سفارشات موفق:</b> {stats['paid_orders']:,} عدد\n"
         f"💰 <b>مجموع فروش کل:</b> {stats['total_revenue']:,} تومان\n"
         f"📅 <b>درآمد امروز:</b> {stats['today_revenue']:,} تومان\n"
-        f"⚡ <b>پلن‌های فعال:</b> {stats['active_plans']} عدد\n\n"
+        f"⚡ <b>پلن‌های فعال:</b> {stats['active_plans']} عدد\n"
+        f"🎫 <b>تیکت‌های منتظر پاسخ:</b> {open_tickets_cnt} عدد\n\n"
         "بخش مورد نظر را انتخاب فرمایید:"
     )
 
@@ -1226,6 +1230,7 @@ async def show_admin_dashboard(update: Update, context: ContextTypes.DEFAULT_TYP
             InlineKeyboardButton("🛍 مدیریت فروشگاه دیجیتال", callback_data="shop_admin", style="success")
         ],
         [
+            InlineKeyboardButton(f"🎫 تیکت‌های پشتیبانی ({open_tickets_cnt})", callback_data="sup_adm_list:open"),
             InlineKeyboardButton("🔙 بازگشت به منوی کاربری", callback_data="admin_exit")
         ]
     ]
@@ -3544,21 +3549,7 @@ async def guide_install_scan_callback(update: Update, context: ContextTypes.DEFA
             await query.edit_message_caption(caption=guide_text, parse_mode=ParseMode.HTML, reply_markup=kb)
 
 async def send_support_info(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    support_username = await db.get_setting("support_username", "@Asanvpnsupport_bot")
-    text = (
-        "💬 <b>پشتیبانی آسان وی‌پی‌ان</b>\n\n"
-        "تیم پشتیبانی ما به صورت ۲۴ ساعته در خدمت شماست.\n"
-        "در صورت بروز هرگونه سوال یا مشکل، می‌توانید با آیدی زیر در ارتباط باشید:\n\n"
-        f"👉 <b>{support_username}</b>"
-    )
-    keyboard = InlineKeyboardMarkup([
-        [InlineKeyboardButton("💬 ارسال پیام به پشتیبانی تلگرام", url=f"https://t.me/{support_username.lstrip('@')}", style="primary")],
-        [InlineKeyboardButton("🔙 بازگشت به منوی اصلی", callback_data="back_to_home", style="primary")]
-    ])
-    if update.message:
-        await update.message.reply_text(text, parse_mode=ParseMode.HTML, reply_markup=keyboard)
-    elif update.callback_query:
-        await update.callback_query.edit_message_text(text, parse_mode=ParseMode.HTML, reply_markup=keyboard)
+    await tickets.show_support_hub(update, context)
 
 # ----------------- MESSAGE ROUTER -----------------
 
@@ -3575,6 +3566,10 @@ def clean_persian_text(s: str) -> str:
 async def text_message_router(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
     raw_text = (update.message.text or "").strip()
+
+    # Check support ticket wizard states first (title / description / replies)
+    if await tickets.handle_message_input(update, context):
+        return
 
     # Check shop wizard states first (email activation / admin product search & price edits)
     if await shop.handle_text_input(update, context):
@@ -3840,8 +3835,14 @@ def build_app() -> Application:
     # Shop callbacks (customer + admin)
     app.add_handler(CallbackQueryHandler(shop.callback_router, pattern=r"^shop_"))
 
+    # Support ticket callbacks (customer + admin)
+    app.add_handler(CallbackQueryHandler(tickets.callback_router, pattern=r"^sup_"))
+
     # Admin callbacks
     app.add_handler(CallbackQueryHandler(admin_callback_router, pattern=r"^(admin_|toggle_|set_backup_|prio_|test_pnl|pnl_)"))
+
+    # Photo messages (for support ticket attachments & admin photo replies)
+    app.add_handler(MessageHandler(filters.PHOTO, tickets.handle_message_input))
 
     # Plain text messages
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_message_router))

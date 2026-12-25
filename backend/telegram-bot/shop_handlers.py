@@ -191,41 +191,29 @@ class ShopController:
                 "balance_usd": None,
             }
 
-        # Check live USDT balance
+        # Check live USDT balance (warn admins on low balance, DO NOT block checkout — paid orders queue safely!)
+        low_balance = False
+        bal_usd = None
         try:
             bal_info = await self.ps.get_balance()
             bal_usd = float(bal_info.get("balance") or 0.0)
         except Exception as e:
-            logger.warning(f"[Shop] Live balance check error: {e}")
-            return {
-                "ok": False,
-                "reason": "در حال حاضر امکان تایید موجودی فروشگاه وجود ندارد. لطفاً کمی بعد تلاش کنید.",
-                "live_price_usd": live_price,
-                "in_stock": True,
-                "stock": raw_stock,
-                "balance_usd": None,
-            }
+            logger.warning(f"[Shop] Live balance check warning: {e}")
 
         total_cost_usd = round(live_price * int(quantity), 4)
-        if bal_usd < total_cost_usd:
+        if bal_usd is not None and bal_usd < total_cost_usd:
+            low_balance = True
             global _LAST_LOW_BALANCE_ALERT_AT
             if bot and (time.time() - _LAST_LOW_BALANCE_ALERT_AT) > 1800:
                 _LAST_LOW_BALANCE_ALERT_AT = time.time()
                 await self.notify_admins(
                     bot,
                     "⚠️ <b>هشدار موجودی کم فروشگاه دیجیتال (ProdSeller)</b>\n\n"
-                    f"کاربری قصد خرید <b>{_esc(_product_title(prod))}</b> را داشت اما موجودی کافی نبود.\n"
+                    f"کاربری در حال ثبت سفارش <b>{_esc_rich(_product_title(prod))}</b> است اما موجودی کافی نیست.\n"
                     f"💰 موجودی فعلی: <b>${bal_usd:.2f}</b>\n"
-                    f"💵 هزینه مورد نیاز: <b>${total_cost_usd:.2f}</b>",
+                    f"💵 هزینه مورد نیاز: <b>${total_cost_usd:.2f}</b>\n"
+                    "پس از پرداخت مشتری، سفارش در صف انتظار می‌ماند و با شارژ حساب به‌صورت خودکار تکمیل می‌شود.",
                 )
-            return {
-                "ok": False,
-                "reason": "این محصول موقتاً قابل سفارش نیست (تکمیل موجودی در حال انجام است). لطفاً کمی بعد تلاش کنید یا با پشتیبانی تماس بگیرید.",
-                "live_price_usd": live_price,
-                "in_stock": True,
-                "stock": raw_stock,
-                "balance_usd": bal_usd,
-            }
 
         # Price-drift guard: prevent selling below live upstream cost
         pricing = self.price_for_product(prod, settings, override_usd=live_price)
@@ -234,7 +222,7 @@ class ShopController:
                 await self.notify_admins(
                     bot,
                     "⚠️ <b>تغییر قیمت تامین‌کننده (توقف فروش جهت جلوگیری از ضرر)</b>\n\n"
-                    f"محصول: <b>{_esc(_product_title(prod))}</b>\n"
+                    f"محصول: <b>{_esc_rich(_product_title(prod))}</b>\n"
                     f"قیمت خرید فعلی: <b>${live_price:.2f}</b> ({pricing['cost_toman']:,} تومان)\n"
                     f"قیمت فروش ثبت‌شده: <b>{pricing['sell_toman']:,} تومان</b>\n"
                     "لطفاً قیمت یا درصد سود را در پنل مدیریت فروشگاه اصلاح کنید.",
@@ -246,6 +234,7 @@ class ShopController:
                 "in_stock": True,
                 "stock": raw_stock,
                 "balance_usd": bal_usd,
+                "low_balance": low_balance,
             }
 
         return {
@@ -255,6 +244,7 @@ class ShopController:
             "in_stock": True,
             "stock": raw_stock,
             "balance_usd": bal_usd,
+            "low_balance": low_balance,
             "pricing": pricing,
         }
 
@@ -512,6 +502,7 @@ class ShopController:
                 return await self.poll_activation_order(bot, order_id)
 
             target_chat = chat_id or order["telegram_id"]
+            was_awaiting_balance = order.get("prodseller_status") == "awaiting_balance"
             try:
                 resp = await self.ps.create_order(
                     product_id=order["product_id"],
@@ -519,7 +510,42 @@ class ShopController:
                     email=order.get("customer_email") or None,
                     idempotency_key=order["idempotency_key"],
                 )
-            except (ProdSellerInsufficientBalanceError, ProdSellerOutOfStockError, ProdSellerError) as e:
+            except ProdSellerInsufficientBalanceError as e:
+                err_txt = f"HTTP {e.status_code}: {e}"
+                await self.db.update_shop_order(order_id, prodseller_status="awaiting_balance", error_message=err_txt[:300])
+                if not was_awaiting_balance:
+                    try:
+                        await bot.send_message(
+                            chat_id=target_chat,
+                            text=(
+                                "با تشکر از خرید شما، فعال‌سازی شما بین <b>۳۰ دقیقه الی ۲ ساعت</b> در ساعات کاری طول خواهد کشید "
+                                "و سپس اکانت شما از سمت ربات برای شما ارسال می‌شود.\n\n"
+                                "اگر بیشتر از این زمان طول کشید از طریق ربات تیکت پشتیبانی ایجاد کنید.\n\n"
+                                f"🔖 شماره سفارش: <code>{order_id}</code>"
+                            ),
+                            parse_mode=ParseMode.HTML,
+                            reply_markup=InlineKeyboardMarkup([
+                                [InlineKeyboardButton("🎫 ایجاد تیکت پشتیبانی", callback_data="sup_new:shop")],
+                                [InlineKeyboardButton("📦 سفارش‌های دیجیتال من", callback_data="shop_my_orders")],
+                            ]),
+                        )
+                    except Exception:
+                        pass
+                await self.notify_admins(
+                    bot,
+                    "🚨 <b>سفارش پرداخت‌شده منتظر شارژ موجودی ProdSeller!</b>\n\n"
+                    f"🔖 سفارش: <code>{order_id}</code>\n"
+                    f"👤 خریدار: <code>{order['telegram_id']}</code>\n"
+                    f"📦 محصول: <b>{_esc_rich(order['product_title'])}</b>\n"
+                    f"💵 هزینه دلاری: <b>${float(order.get('cost_usd') or 0):.2f}</b>\n"
+                    f"💰 مبلغ پرداختی: <b>{order['amount_toman']:,} تومان</b>\n\n"
+                    "💡 پس از شارژ کردن موجودی ProdSeller، ربات به‌صورت خودکار خرید را انجام و برای مشتری ارسال می‌کند (یا روی دکمه زیر بزنید):",
+                    reply_markup=InlineKeyboardMarkup([
+                        [InlineKeyboardButton("🔁 تلاش مجدد / تکمیل سفارش (امن)", callback_data=f"shop_admin_retry:{order_id}", style="success")],
+                    ]),
+                )
+                return {"ok": False, "status": "awaiting_balance", "error": err_txt}
+            except (ProdSellerOutOfStockError, ProdSellerError) as e:
                 err_txt = f"HTTP {e.status_code}: {e}"
                 await self.db.update_shop_order(order_id, prodseller_status="needs_admin", error_message=err_txt[:300])
                 if isinstance(e, ProdSellerOutOfStockError):
@@ -533,6 +559,9 @@ class ShopController:
                             "مبلغ شما محفوظ است و تیم پشتیبانی در اسرع وقت سفارش را تکمیل یا عودت می‌دهد."
                         ),
                         parse_mode=ParseMode.HTML,
+                        reply_markup=InlineKeyboardMarkup([
+                            [InlineKeyboardButton("🎫 ایجاد تیکت پشتیبانی", callback_data="sup_new:shop")],
+                        ]),
                     )
                 except Exception:
                     pass
@@ -541,7 +570,7 @@ class ShopController:
                     "🚨 <b>سفارش پرداخت‌شده نیازمند اقدام ادمین!</b>\n\n"
                     f"🔖 سفارش: <code>{order_id}</code>\n"
                     f"👤 خریدار: <code>{order['telegram_id']}</code>\n"
-                    f"📦 محصول: <b>{_esc(order['product_title'])}</b>\n"
+                    f"📦 محصول: <b>{_esc_rich(order['product_title'])}</b>\n"
                     f"💰 مبلغ: <b>{order['amount_toman']:,} تومان</b>\n"
                     f"❌ خطا: <code>{_esc(err_txt[:220])}</code>",
                     reply_markup=InlineKeyboardMarkup([
@@ -719,6 +748,7 @@ class ShopController:
 
         status_map = {
             "delivered": "🟢 تحویل شده",
+            "awaiting_balance": "⏳ در صف فعال‌سازی (۳۰ دقیقه تا ۲ ساعت)",
             "paid": "⏳ در حال فعال‌سازی",
             "pending": "⏳ در حال پردازش",
             "needs_admin": "🟡 در حال بررسی پشتیبانی",
@@ -1319,6 +1349,32 @@ class ShopController:
                 await self.poll_activation_order(context.bot, o["order_id"])
         except Exception as e:
             logger.warning(f"[Shop] auto_poll_activations error: {e}")
+
+        # Auto-fulfill paid orders queued due to low ProdSeller USDT balance once admin tops up!
+        await self.auto_retry_awaiting_balance(context)
+
+    async def auto_retry_awaiting_balance(self, context: ContextTypes.DEFAULT_TYPE):
+        if not self.ps.is_configured:
+            return
+        try:
+            queued = await self.db.list_awaiting_balance_orders()
+            if not queued:
+                return
+            bal_info = await self.ps.get_balance()
+            avail = float(bal_info.get("balance") or 0.0)
+            for o in queued:
+                needed = float(o.get("cost_usd") or 0.0)
+                if avail < needed:
+                    continue
+                res = await self.fulfill_paid_shop_order(context.bot, o["order_id"], chat_id=o["telegram_id"])
+                if res.get("ok"):
+                    avail = max(0.0, avail - needed)
+                    await self.notify_admins(
+                        context.bot,
+                        f"✅ سفارش در انتظار موجودی <code>{o['order_id']}</code> پس از شارژ حساب به‌صورت خودکار انجام و برای مشتری ارسال شد!",
+                    )
+        except Exception as e:
+            logger.warning(f"[Shop] auto_retry_awaiting_balance error: {e}")
 
     async def auto_refresh_catalog(self, context: ContextTypes.DEFAULT_TYPE):
         if not self.ps.is_configured:

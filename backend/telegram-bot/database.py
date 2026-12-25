@@ -308,6 +308,32 @@ class BotDatabase:
                 )
             """)
 
+            # Support tickets & threaded messages (supports text + photo file_id)
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS support_tickets (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ticket_code TEXT UNIQUE NOT NULL,
+                    telegram_id INTEGER NOT NULL,
+                    category TEXT NOT NULL, -- 'vpn' or 'shop'
+                    title TEXT NOT NULL,
+                    status TEXT NOT NULL DEFAULT 'open', -- 'open', 'answered', 'closed'
+                    created_at INTEGER NOT NULL,
+                    updated_at INTEGER NOT NULL
+                )
+            """)
+
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS support_messages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ticket_code TEXT NOT NULL,
+                    sender_id INTEGER NOT NULL,
+                    sender_role TEXT NOT NULL, -- 'user' or 'admin'
+                    message_text TEXT DEFAULT '',
+                    photo_file_id TEXT DEFAULT '',
+                    created_at INTEGER NOT NULL
+                )
+            """)
+
             await db.commit()
 
             # Seed default settings if missing
@@ -1209,11 +1235,21 @@ class BotDatabase:
                 rows = await cur.fetchall()
                 return [dict(r) for r in rows]
 
+    async def list_awaiting_balance_orders(self) -> list:
+        """Returns paid shop orders waiting for ProdSeller USDT balance top-up (oldest first)."""
+        async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT * FROM shop_orders WHERE hooshpay_status = 'paid' AND prodseller_status = 'awaiting_balance' ORDER BY paid_at ASC, created_at ASC",
+            ) as cur:
+                rows = await cur.fetchall()
+                return [dict(r) for r in rows]
+
     async def list_action_needed_shop_orders(self, limit: int = 20) -> list:
         async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
             db.row_factory = aiosqlite.Row
             async with db.execute(
-                "SELECT * FROM shop_orders WHERE hooshpay_status = 'paid' AND prodseller_status IN ('failed', 'needs_admin', 'none', 'paid', 'pending') ORDER BY created_at DESC LIMIT ?",
+                "SELECT * FROM shop_orders WHERE hooshpay_status = 'paid' AND prodseller_status IN ('awaiting_balance', 'failed', 'needs_admin', 'none', 'paid', 'pending') ORDER BY created_at DESC LIMIT ?",
                 (int(limit),),
             ) as cur:
                 rows = await cur.fetchall()
@@ -1226,7 +1262,7 @@ class BotDatabase:
                     COUNT(*),
                     SUM(CASE WHEN hooshpay_status = 'paid' THEN 1 ELSE 0 END),
                     SUM(CASE WHEN hooshpay_status = 'paid' THEN amount_toman ELSE 0 END),
-                    SUM(CASE WHEN hooshpay_status = 'paid' AND prodseller_status IN ('failed', 'needs_admin') THEN 1 ELSE 0 END)
+                    SUM(CASE WHEN hooshpay_status = 'paid' AND prodseller_status IN ('awaiting_balance', 'failed', 'needs_admin') THEN 1 ELSE 0 END)
                 FROM shop_orders
             """) as cur:
                 row = await cur.fetchone()
@@ -1236,3 +1272,114 @@ class BotDatabase:
                     "revenue_toman": int(row[2] or 0),
                     "action_needed": int(row[3] or 0),
                 }
+
+    # ==========================================
+    # SUPPORT TICKETS (VPN & DIGITAL SHOP)
+    # ==========================================
+
+    async def create_support_ticket(
+        self,
+        telegram_id: int,
+        category: str,
+        title: str,
+        message_text: str = "",
+        photo_file_id: str = "",
+    ) -> dict:
+        now = int(time.time())
+        cat = "shop" if str(category).lower() == "shop" else "vpn"
+        async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
+            cur = await db.execute("SELECT COALESCE(MAX(id), 0) FROM support_tickets")
+            next_num = 1001 + int((await cur.fetchone())[0] or 0)
+            ticket_code = f"TK-{next_num}"
+            await db.execute("""
+                INSERT INTO support_tickets (ticket_code, telegram_id, category, title, status, created_at, updated_at)
+                VALUES (?, ?, ?, ?, 'open', ?, ?)
+            """, (ticket_code, int(telegram_id), cat, str(title).strip()[:160], now, now))
+            await db.execute("""
+                INSERT INTO support_messages (ticket_code, sender_id, sender_role, message_text, photo_file_id, created_at)
+                VALUES (?, ?, 'user', ?, ?, ?)
+            """, (ticket_code, int(telegram_id), str(message_text or "").strip()[:3000], str(photo_file_id or "").strip(), now))
+            await db.commit()
+        return await self.get_support_ticket(ticket_code)
+
+    async def add_ticket_message(
+        self,
+        ticket_code: str,
+        sender_id: int,
+        sender_role: str,
+        message_text: str = "",
+        photo_file_id: str = "",
+    ) -> bool:
+        now = int(time.time())
+        role = "admin" if sender_role == "admin" else "user"
+        new_status = "answered" if role == "admin" else "open"
+        async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
+            async with db.execute("SELECT ticket_code FROM support_tickets WHERE ticket_code = ?", (ticket_code,)) as cur:
+                if not await cur.fetchone():
+                    return False
+            await db.execute("""
+                INSERT INTO support_messages (ticket_code, sender_id, sender_role, message_text, photo_file_id, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+            """, (ticket_code, int(sender_id), role, str(message_text or "").strip()[:3000], str(photo_file_id or "").strip(), now))
+            await db.execute(
+                "UPDATE support_tickets SET status = ?, updated_at = ? WHERE ticket_code = ?",
+                (new_status, now, ticket_code),
+            )
+            await db.commit()
+        return True
+
+    async def get_support_ticket(self, ticket_code: str):
+        async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute("SELECT * FROM support_tickets WHERE ticket_code = ?", (ticket_code,)) as cur:
+                row = await cur.fetchone()
+                return dict(row) if row else None
+
+    async def list_ticket_messages(self, ticket_code: str) -> list:
+        async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT * FROM support_messages WHERE ticket_code = ? ORDER BY id ASC",
+                (ticket_code,),
+            ) as cur:
+                rows = await cur.fetchall()
+                return [dict(r) for r in rows]
+
+    async def list_user_support_tickets(self, telegram_id: int, limit: int = 15) -> list:
+        async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT * FROM support_tickets WHERE telegram_id = ? ORDER BY updated_at DESC LIMIT ?",
+                (int(telegram_id), int(limit)),
+            ) as cur:
+                rows = await cur.fetchall()
+                return [dict(r) for r in rows]
+
+    async def list_admin_support_tickets(self, status_filter: str = "open", limit: int = 20) -> list:
+        async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
+            db.row_factory = aiosqlite.Row
+            if status_filter == "open":
+                sql = "SELECT * FROM support_tickets WHERE status IN ('open', 'answered') ORDER BY (status='open') DESC, updated_at DESC LIMIT ?"
+                params = (int(limit),)
+            else:
+                sql = "SELECT * FROM support_tickets ORDER BY updated_at DESC LIMIT ?"
+                params = (int(limit),)
+            async with db.execute(sql, params) as cur:
+                rows = await cur.fetchall()
+                return [dict(r) for r in rows]
+
+    async def set_support_ticket_status(self, ticket_code: str, status: str) -> bool:
+        st = status if status in ("open", "answered", "closed") else "open"
+        async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
+            cur = await db.execute(
+                "UPDATE support_tickets SET status = ?, updated_at = ? WHERE ticket_code = ?",
+                (st, int(time.time()), ticket_code),
+            )
+            await db.commit()
+            return (cur.rowcount or 0) > 0
+
+    async def count_open_support_tickets(self) -> int:
+        async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
+            async with db.execute("SELECT COUNT(*) FROM support_tickets WHERE status = 'open'") as cur:
+                row = await cur.fetchone()
+                return int(row[0] or 0)

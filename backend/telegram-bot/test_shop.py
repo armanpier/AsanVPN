@@ -133,11 +133,12 @@ class ShopTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(chk1["ok"])
         self.assertEqual((await self.db.get_shop_product("p1"))["in_stock"], 0)
 
-        # Case 2: In stock, but insufficient USDT balance
+        # Case 2: In stock, insufficient USDT balance -> ALLOWED to issue invoice, flagged low_balance=True, admin alerted!
         self.ps.get_product = AsyncMock(return_value={"id": "p1", "price": 1.0, "stock": 10})
         self.ps.get_balance = AsyncMock(return_value={"balance": 0.5})
         chk2 = await self.ctrl.check_live_availability(prod, quantity=1, bot=self.bot)
-        self.assertFalse(chk2["ok"])
+        self.assertTrue(chk2["ok"])
+        self.assertTrue(chk2["low_balance"])
         self.assertTrue(len(self.bot.sent) >= 1)
 
         # Case 3: Price drift causes loss against fixed price override
@@ -206,7 +207,7 @@ class ShopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(res2b["status"], "delivered")
         self.assertEqual((await self.db.get_shop_order("SHP2"))["prodseller_status"], "delivered")
 
-        # 3. 402 Insufficient Balance -> needs_admin + retry button
+        # 3. 402 Insufficient Balance -> awaiting_balance + exact 30m-2h message + auto-fulfill on top-up!
         self.bot.sent.clear()
         await self.db.create_shop_order(
             order_id="SHP3",
@@ -225,9 +226,20 @@ class ShopTests(unittest.IsolatedAsyncioTestCase):
         )
         res3 = await self.ctrl.fulfill_paid_shop_order(self.bot, "SHP3")
         self.assertFalse(res3["ok"])
-        self.assertEqual((await self.db.get_shop_order("SHP3"))["prodseller_status"], "needs_admin")
+        self.assertEqual(res3["status"], "awaiting_balance")
+        self.assertEqual((await self.db.get_shop_order("SHP3"))["prodseller_status"], "awaiting_balance")
+        buyer_msgs3 = [m for m in self.bot.sent if m["chat_id"] == 12345]
+        self.assertTrue(any("۳۰ دقیقه الی ۲ ساعت" in m["text"] and "تیکت پشتیبانی" in m["text"] for m in buyer_msgs3))
         admin_msgs = [m for m in self.bot.sent if m["chat_id"] == 93795023]
         self.assertTrue(len(admin_msgs) >= 1)
+
+        # Now admin tops up to $5 -> auto_retry_awaiting_balance fulfills SHP3 automatically!
+        self.bot.sent.clear()
+        self.ps.get_balance = AsyncMock(return_value={"balance": 5.0})
+        self.ps.create_order = AsyncMock(return_value={"orderId": "PS3", "status": "delivered", "deliveredKey": "KEY-AFTER-TOPUP"})
+        await self.ctrl.auto_retry_awaiting_balance(SimpleNamespace(bot=self.bot))
+        self.assertEqual((await self.db.get_shop_order("SHP3"))["prodseller_status"], "delivered")
+        self.assertTrue(any("KEY-AFTER-TOPUP" in m["text"] for m in self.bot.sent if m["chat_id"] == 12345))
 
     async def test_prodseller_client_headers_and_errors(self):
         client = prodseller.ProdSellerClient(api_key="psk_unit_test", base_url="https://prodseller.com/v1")
