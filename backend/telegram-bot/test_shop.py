@@ -270,6 +270,71 @@ class ShopTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(prodseller.ProdSellerOutOfStockError):
             client._raise_for_status(fake_409)
 
+    def test_esc_rich_unescapes_html_entities_safely(self):
+        self.assertEqual(
+            shop_handlers._esc_rich("Setup &amp; Usage Guide <script>"),
+            "Setup &amp; Usage Guide &lt;script&gt;",
+        )
+        # Verify double-escape is gone (&amp; -> & -> escaped once as &amp;, NOT &amp;amp;)
+        self.assertNotIn("&amp;amp;", shop_handlers._esc_rich("Web Search &amp; Deep Research"))
+
+    async def test_email_activation_confirmation_and_full_description(self):
+        long_desc = ("Line 1: Setup &amp; Guide\n" + ("X" * 900) + "\nEND_WARNING_NO_REFUND")
+        await self.db.upsert_shop_products_from_upstream([
+            {
+                "id": "p_canva",
+                "name": "Canva Pro 2 yrs",
+                "description": long_desc,
+                "price": 0.6,
+                "inStock": True,
+                "requiresEmailActivation": True,
+            }
+        ])
+        await self.db.toggle_shop_product_enabled("p_canva", enabled=1)
+
+        # 1. Detail view must NOT truncate at 500 chars and must not double-escape &amp;
+        detail_msg = {}
+        fake_q = SimpleNamespace(
+            data="shop_item:p_canva",
+            from_user=SimpleNamespace(id=777),
+            answer=AsyncMock(),
+            edit_message_text=AsyncMock(side_effect=lambda text, **kw: detail_msg.update({"text": text, **kw})),
+        )
+        upd = SimpleNamespace(callback_query=fake_q, effective_user=fake_q.from_user)
+        await self.ctrl.show_product_detail(upd, SimpleNamespace(bot=self.bot), "p_canva")
+        self.assertIn("END_WARNING_NO_REFUND", detail_msg["text"])
+        self.assertNotIn("&amp;amp;", detail_msg["text"])
+
+        # 2. Email input must pause for confirmation instead of creating invoice immediately
+        shop_handlers.SHOP_USER_STATES[777] = {"state": "waiting_email", "product_id": "p_canva"}
+        reply_mock = AsyncMock()
+        upd_txt = SimpleNamespace(
+            effective_user=SimpleNamespace(id=777),
+            message=SimpleNamespace(text="user@example.com", reply_text=reply_mock),
+        )
+        consumed = await self.ctrl.handle_text_input(upd_txt, SimpleNamespace(bot=self.bot))
+        self.assertTrue(consumed)
+        self.assertEqual(shop_handlers.SHOP_USER_STATES[777]["state"], "confirming_email")
+        self.assertEqual(shop_handlers.SHOP_USER_STATES[777]["email"], "user@example.com")
+        self.assertIn("user@example.com", reply_mock.await_args.args[0])
+
+        # 3. Delivered message includes guide button
+        order = await self.db.create_shop_order(
+            order_id="SHP_G",
+            telegram_id=777,
+            product_id="p_canva",
+            product_title="Canva Pro",
+            quantity=1,
+            amount_toman=350000,
+            cost_usd=0.6,
+            idempotency_key="idem_g",
+            hooshpay_status="paid",
+        )
+        await self.ctrl._send_delivered_message(self.bot, 777, order)
+        kb = self.bot.sent[-1]["kwargs"]["reply_markup"]
+        callbacks = [btn.callback_data for row in kb.inline_keyboard for btn in row if hasattr(btn, "callback_data")]
+        self.assertIn("shop_guide:p_canva", callbacks)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -38,6 +38,11 @@ def _esc(val) -> str:
     return html.escape(str(val or ""))
 
 
+def _esc_rich(val) -> str:
+    """Unescapes upstream HTML entities (e.g. &amp; -> &) before escaping safely for Telegram HTML mode."""
+    return html.escape(html.unescape(str(val or "")))
+
+
 def _parse_int_input(raw: str) -> Optional[int]:
     cleaned = re.sub(r"[,٬_\s]", "", str(raw or "").translate(PERSIAN_DIGITS))
     if cleaned.isdigit():
@@ -341,14 +346,14 @@ class ShopController:
         settings = await self.get_pricing_settings()
         pricing = self.price_for_product(prod, settings)
         desc = str(prod.get("display_description") or prod.get("upstream_description") or "").strip()
-        if len(desc) > 500:
-            desc = desc[:497] + "..."
+        if len(desc) > 3500:
+            desc = desc[:3497] + "..."
         deliv_txt = "📧 فعال‌سازی روی ایمیل شما (تحویل دستی پس از ثبت سفارش)" if prod.get("requires_email_activation") else "⚡️ تحویل آنی کلید / اکانت بلافاصله پس از پرداخت"
 
         text = (
-            f"🛍 <b>{_esc(_product_title(prod))}</b>\n"
+            f"🛍 <b>{_esc_rich(_product_title(prod))}</b>\n"
             "✦ ━━━━━━━━━━━━━━━━━ ✦\n\n"
-            + (f"{_esc(desc)}\n\n" if desc else "")
+            + (f"{_esc_rich(desc)}\n\n" if desc else "")
             + f"📦 <b>نحوه تحویل:</b> {deliv_txt}\n"
             f"📊 <b>وضعیت موجودی:</b> 🟢 موجود\n"
             f"💰 <b>قیمت نهایی:</b> <b>{pricing['sell_toman']:,} تومان</b>\n"
@@ -660,15 +665,42 @@ class ShopController:
             for ins in instructions:
                 lines.append(_esc(ins))
         lines.append("\n💡 برای مشاهده مجدد هر زمان به بخش «سفارش‌های دیجیتال من» در فروشگاه مراجعه کنید.")
+        kb_rows = []
+        order_pid = str(order.get("product_id") or "").strip()
+        if order_pid:
+            prod = await self.db.get_shop_product(order_pid)
+            if prod and (prod.get("display_description") or prod.get("upstream_description")):
+                kb_rows.append([InlineKeyboardButton("📋 راهنمای استفاده و شرایط محصول", callback_data=f"shop_guide:{order_pid}")])
+        kb_rows.append([InlineKeyboardButton("🛍 بازگشت به فروشگاه", callback_data="shop_home:0")])
         try:
             await bot.send_message(
                 chat_id=chat_id,
                 text="\n".join(lines),
                 parse_mode=ParseMode.HTML,
-                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🛍 بازگشت به فروشگاه", callback_data="shop_home:0")]]),
+                reply_markup=InlineKeyboardMarkup(kb_rows),
             )
         except Exception as e:
             logger.warning(f"[Shop] Failed sending delivered message to {chat_id}: {e}")
+
+    async def show_product_guide(self, update: Update, context: ContextTypes.DEFAULT_TYPE, product_id: str):
+        q = update.callback_query
+        await q.answer()
+        prod = await self.db.get_shop_product(product_id)
+        if not prod:
+            await q.answer("اطلاعات محصول یافت نشد.", show_alert=True)
+            return
+        desc = str(prod.get("display_description") or prod.get("upstream_description") or "").strip()
+        if not desc:
+            await q.answer("راهنمای اضافی ثبت نشده است.", show_alert=True)
+            return
+        if len(desc) > 3800:
+            desc = desc[:3797] + "..."
+        await context.bot.send_message(
+            chat_id=q.from_user.id,
+            text=f"📋 <b>راهنمای استفاده — {_esc_rich(_product_title(prod))}</b>\n✦ ━━━━━━━━━━━━━━━━━ ✦\n\n{_esc_rich(desc)}",
+            parse_mode=ParseMode.HTML,
+            disable_web_page_preview=True,
+        )
 
     async def show_my_orders(self, update: Update, context: ContextTypes.DEFAULT_TYPE):
         q = update.callback_query
@@ -1019,6 +1051,27 @@ class ShopController:
             await self.show_product_detail(update, context, data.split(":", 1)[1])
         elif data.startswith("shop_buy:"):
             await self.start_product_checkout(update, context, data.split(":", 1)[1])
+        elif data.startswith("shop_guide:"):
+            await self.show_product_guide(update, context, data.split(":", 1)[1])
+        elif data.startswith("shop_email_ok:"):
+            pid = data.split(":", 1)[1]
+            ust = SHOP_USER_STATES.get(user_id)
+            if not ust or ust.get("state") != "confirming_email" or ust.get("product_id") != pid:
+                await q.answer("نشست وارد کردن ایمیل منقضی شده است. لطفاً دوباره امتحان کنید.", show_alert=True)
+                await self.show_product_detail(update, context, pid)
+                return
+            confirmed_email = str(ust.get("email") or "").strip()
+            SHOP_USER_STATES.pop(user_id, None)
+            await self.start_product_checkout(update, context, pid, customer_email=confirmed_email)
+        elif data.startswith("shop_email_edit:"):
+            await q.answer()
+            pid = data.split(":", 1)[1]
+            SHOP_USER_STATES[user_id] = {"state": "waiting_email", "product_id": pid}
+            await q.edit_message_text(
+                "✏️ لطفاً آدرس <b>ایمیل صحیح</b> خود را دوباره ارسال کنید:",
+                parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("❌ انصراف", callback_data=f"shop_item:{pid}")]]),
+            )
         elif data.startswith("shop_verify:"):
             await self.verify_shop_invoice_callback(update, context, data.split(":", 1)[1])
         elif data == "shop_my_orders":
@@ -1220,14 +1273,28 @@ class ShopController:
                 await self.show_admin_product_detail(update, context, pid)
                 return True
 
-        # Customer email activation input
+        # Customer email activation input -> confirmation step before HooshPay invoice
         ust = SHOP_USER_STATES.get(user_id)
         if ust and ust.get("state") == "waiting_email":
             if not EMAIL_RE.match(text):
                 await update.message.reply_text("❌ آدرس ایمیل نامعتبر است. لطفاً یک ایمیل صحیح وارد کنید (مثلاً `name@gmail.com`).")
                 return True
-            SHOP_USER_STATES.pop(user_id, None)
-            await self.start_product_checkout(update, context, ust["product_id"], customer_email=text)
+            pid = ust["product_id"]
+            prod = await self.db.get_shop_product(pid)
+            p_title = _product_title(prod) if prod else pid
+            SHOP_USER_STATES[user_id] = {"state": "confirming_email", "product_id": pid, "email": text}
+            await update.message.reply_text(
+                f"📧 <b>تأیید ایمیل فعال‌سازی</b>\n\n"
+                f"محصول: <b>{_esc_rich(p_title)}</b>\n"
+                f"ایمیل واردشده: <code>{_esc(text)}</code>\n\n"
+                "⚠️ لطفاً املای ایمیل را دقیق بررسی کنید؛ فعال‌سازی مستقیماً روی همین ایمیل انجام می‌شود.",
+                parse_mode=ParseMode.HTML,
+                reply_markup=InlineKeyboardMarkup([
+                    [InlineKeyboardButton("✅ بله، ایمیل درست است و ادامه", callback_data=f"shop_email_ok:{pid}", style="success")],
+                    [InlineKeyboardButton("✏️ ویرایش ایمیل", callback_data=f"shop_email_edit:{pid}")],
+                    [InlineKeyboardButton("❌ انصراف", callback_data=f"shop_item:{pid}")],
+                ]),
+            )
             return True
 
         return False
