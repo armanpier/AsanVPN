@@ -169,6 +169,13 @@ class WorkerClient:
             return data
         return None
 
+    async def get_all_users(self) -> list:
+        """Fetch all users from the worker or fallback VPS for background jobs (e.g. renewal reminders)."""
+        data = await self._get_with_fallback("/api/v1/admin/users", timeout=15.0)
+        if data and isinstance(data.get("users"), list):
+            return data["users"]
+        return []
+
     async def get_user_by_pin(self, pin: str) -> dict:
         """
         Fetch a user's details and live status from the worker or fallback VPS.

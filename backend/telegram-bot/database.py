@@ -335,6 +335,17 @@ class BotDatabase:
                 )
             """)
 
+            # Deduplicated low-time (<=1d) / low-traffic (<=1GB) renewal reminders
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS subscription_reminders (
+                    pin TEXT NOT NULL,
+                    reminder_type TEXT NOT NULL, -- 'expiring_1d' or 'low_traffic_1g'
+                    sent_for_value INTEGER NOT NULL, -- expires_at or traffic_total_bytes for auto-reset on renew
+                    sent_at INTEGER NOT NULL,
+                    PRIMARY KEY (pin, reminder_type)
+                )
+            """)
+
             await db.commit()
 
             # Seed default settings if missing
@@ -1384,3 +1395,27 @@ class BotDatabase:
             async with db.execute("SELECT COUNT(*) FROM support_tickets WHERE status = 'open'") as cur:
                 row = await cur.fetchone()
                 return int(row[0] or 0)
+
+    # ==========================================
+    # SUBSCRIPTION EXPIRY & LOW-TRAFFIC REMINDERS
+    # ==========================================
+
+    async def was_reminder_sent(self, pin: str, reminder_type: str, current_value: int) -> bool:
+        async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
+            async with db.execute(
+                "SELECT sent_for_value FROM subscription_reminders WHERE pin = ? AND reminder_type = ?",
+                (str(pin).strip(), str(reminder_type)),
+            ) as cur:
+                row = await cur.fetchone()
+                return bool(row is not None and int(row[0]) == int(current_value))
+
+    async def mark_reminder_sent(self, pin: str, reminder_type: str, current_value: int):
+        async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
+            await db.execute("""
+                INSERT INTO subscription_reminders (pin, reminder_type, sent_for_value, sent_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(pin, reminder_type) DO UPDATE SET
+                    sent_for_value = excluded.sent_for_value,
+                    sent_at = excluded.sent_at
+            """, (str(pin).strip(), str(reminder_type), int(current_value), int(time.time())))
+            await db.commit()

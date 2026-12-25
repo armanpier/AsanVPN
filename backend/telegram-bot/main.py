@@ -44,6 +44,7 @@ from worker_client import WorkerClient
 from backup_manager import BackupManager
 from shop_handlers import ShopController
 from support_tickets import SupportTicketController
+from sub_reminders import SubscriptionReminderController
 
 # Logging
 logging.basicConfig(
@@ -58,6 +59,7 @@ worker = WorkerClient()
 backup_mgr = BackupManager()
 shop = ShopController(db=db, hooshpay=hooshpay)
 tickets = SupportTicketController(db=db)
+reminders = SubscriptionReminderController(db=db, worker=worker)
 
 CHANNEL_BACKUP_ID = "-1004389472709"
 
@@ -3957,6 +3959,8 @@ def build_app() -> Application:
         app.job_queue.run_repeating(shop.auto_check_pending_invoices, interval=30.0, first=20.0)
         app.job_queue.run_repeating(shop.auto_poll_activations, interval=120.0, first=45.0)
         app.job_queue.run_repeating(shop.auto_refresh_catalog, interval=1800.0, first=60.0)
+        # Renewal reminders: <=1 day left or <=1 GB left (deduplicated per cycle)
+        app.job_queue.run_repeating(reminders.check_and_send_reminders, interval=1800.0, first=90.0)
 
     return app
 
