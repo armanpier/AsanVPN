@@ -53,10 +53,10 @@ def _classify_shop_group(prod: dict) -> Optional[tuple]:
 def _short_price_toman(amount: int) -> str:
     if amount >= 1_000_000:
         val = amount / 1_000_000
-        return f"{val:.2f}".rstrip("0").rstrip(".") + "M ت"
+        return f"{val:.2f}".rstrip("0").rstrip(".") + "M T"
     if amount >= 1_000:
-        return f"{amount // 1_000:,}k ت"
-    return f"{amount:,} ت"
+        return f"{amount // 1_000:,}k T"
+    return f"{amount:,} T"
 
 # In-memory wizard states for shop flows (keyed by telegram user_id)
 SHOP_USER_STATES: dict = {}
@@ -384,7 +384,7 @@ class ShopController:
             g_label, g_icon = group_meta[g_key]
             min_price = min(self.price_for_product(x, settings)["sell_toman"] for x in g_items)
             rows.append([InlineKeyboardButton(
-                f"{g_icon} {g_label} ▸ {len(g_items)} پلن (از {_short_price_toman(min_price)}) »",
+                f"{g_icon} {g_label} ▸ {len(g_items)} Plans (from {_short_price_toman(min_price)}) »",
                 callback_data=f"shop_grp:{g_key}",
                 style="primary",
             )])
@@ -399,12 +399,12 @@ class ShopController:
             )])
 
         rows.append([
-            InlineKeyboardButton("📦 سفارش‌های من", callback_data="shop_my_orders"),
-            InlineKeyboardButton("🎫 پشتیبانی", callback_data="sup_new:shop"),
+            InlineKeyboardButton("📦 My Orders", callback_data="shop_my_orders"),
+            InlineKeyboardButton("🎫 Support", callback_data="sup_new:shop"),
         ])
         rows.append([
-            InlineKeyboardButton("« بازگشت", callback_data="back_to_home"),
-            InlineKeyboardButton("🔄 بروزرسانی", callback_data="shop_refresh", style="success"),
+            InlineKeyboardButton("« Back", callback_data="back_to_home"),
+            InlineKeyboardButton("🔄 Refresh", callback_data="shop_refresh", style="success"),
         ])
 
         text = (
@@ -447,12 +447,12 @@ class ShopController:
                 style="success",
             )])
         rows.append([
-            InlineKeyboardButton("« بازگشت به دسته‌ها", callback_data="shop_home:0"),
-            InlineKeyboardButton("🔄 بروزرسانی", callback_data=f"shop_grp:{group_key}", style="success"),
+            InlineKeyboardButton("« Back", callback_data="shop_home:0"),
+            InlineKeyboardButton("🔄 Refresh", callback_data=f"shop_grp:{group_key}", style="success"),
         ])
         text = (
-            f"{g_icon} <b>{g_label}</b> — {len(matched)} پلن موجود\n\n"
-            "👇 پلن مورد نظر را انتخاب کنید:"
+            f"{g_icon} <b>{g_label}</b> — {len(matched)} Plans Available\n\n"
+            "👇 Select a plan:"
         )
         await q.edit_message_text(text, reply_markup=InlineKeyboardMarkup(rows), parse_mode=ParseMode.HTML)
 
