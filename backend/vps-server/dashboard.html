@@ -1006,6 +1006,7 @@
     let currentToken = localStorage.getItem('asanvpn_admin_token') || '';
     let cachedUsers = [];
     let cachedPanels = [];
+    let cachedPanelCoverage = {};
     let currentTab = 'users';
 
     async function fetchJson(url, options = {}) {
@@ -2103,6 +2104,7 @@
           return;
         }
         cachedPanels = data.panels || [];
+        cachedPanelCoverage = (data.coverage && data.coverage.panels) ? data.coverage.panels : {};
         renderPanels(cachedPanels);
         document.getElementById('badge-nav-panels').innerText = cachedPanels.length + ' پنل';
         const mobPanelsBadge = document.getElementById('badge-nav-panels-mob');
@@ -2228,9 +2230,34 @@
             (p.lastSyncMessage ? (
               '<p class="text-[11px] truncate ' + (p.lastSyncStatus === 'success' ? 'text-emerald-400/90' : 'text-rose-400/90') + '">' +
                 '<i class="fa-solid ' + (p.lastSyncStatus === 'success' ? 'fa-check' : 'fa-circle-exclamation') + ' ml-1"></i>' +
-                p.lastSyncMessage +
+                escHtml(p.lastSyncMessage) +
               '</p>'
             ) : '') +
+
+            (() => {
+              const cov = cachedPanelCoverage && cachedPanelCoverage[p.id];
+              if (!cov) return '';
+              const elig = Number(cov.eligible_count || 0);
+              const healthy = Number(cov.healthy_count || 0);
+              const stale = Number(cov.stale_count || 0);
+              const missing = Number(cov.missing_count || 0);
+              if (missing > 0) {
+                return '<button type="button" data-id="' + p.id + '" onclick="showPanelCoverageDetails(this.dataset.id)" class="w-full text-right text-[11px] font-bold px-2.5 py-1.5 rounded-lg border bg-rose-500/15 border-rose-500/40 text-rose-200 hover:bg-rose-500/25 transition flex items-center justify-between gap-2">' +
+                  '<span><i class="fa-solid fa-triangle-exclamation ml-1 text-rose-400"></i>' + healthy + '/' + elig + ' کاربر دارای لینک • ' + missing + ' ناقص</span>' +
+                  '<span class="text-[10px] underline">مشاهده</span>' +
+                '</button>';
+              }
+              if (stale > 0) {
+                return '<button type="button" data-id="' + p.id + '" onclick="showPanelCoverageDetails(this.dataset.id)" class="w-full text-right text-[11px] font-bold px-2.5 py-1.5 rounded-lg border bg-amber-500/15 border-amber-500/40 text-amber-200 hover:bg-amber-500/25 transition flex items-center justify-between gap-2">' +
+                  '<span><i class="fa-solid fa-clock ml-1 text-amber-400"></i>' + healthy + '/' + elig + ' • ' + stale + ' کاربر با کش ۳۰ دقیقه‌ای</span>' +
+                  '<span class="text-[10px] underline">مشاهده</span>' +
+                '</button>';
+              }
+              return '<div class="text-[11px] font-bold px-2.5 py-1 rounded-lg border bg-emerald-500/10 border-emerald-500/30 text-emerald-300 flex items-center gap-1.5">' +
+                '<i class="fa-solid fa-circle-check text-emerald-400"></i>' +
+                '<span>' + healthy + '/' + elig + ' کاربر دارای لینک زنده</span>' +
+              '</div>';
+            })() +
           '</div>' +
 
           '<div class="pt-3 border-t border-slate-800/80 flex items-center justify-between gap-2 flex-wrap">' +
@@ -2256,13 +2283,98 @@
                 '<span>نامحدود</span>' +
               '</label>' +
             '</div>' +
-            '<button data-id="' + p.id + '" onclick="syncSinglePanel(this.dataset.id)" class="bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold px-3.5 py-1.5 rounded-xl shadow-md transition flex items-center gap-1.5">' +
-              '<i class="fa-solid fa-arrows-rotate"></i>' +
-              '<span>همگام‌سازی فوری</span>' +
-            '</button>' +
+            '<div class="flex items-center gap-1.5">' +
+              '<button data-id="' + p.id + '" onclick="repairPanelCoverage(this.dataset.id)" class="bg-amber-600/90 hover:bg-amber-500 text-white text-xs font-bold px-3 py-1.5 rounded-xl shadow-md transition flex items-center gap-1.5" title="بررسی و ترمیم لینک‌های ناقص کاربران مجاز">' +
+                '<i class="fa-solid fa-screwdriver-wrench"></i>' +
+                '<span>ترمیم لینک‌های ناقص</span>' +
+              '</button>' +
+              '<button data-id="' + p.id + '" onclick="syncSinglePanel(this.dataset.id)" class="bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold px-3.5 py-1.5 rounded-xl shadow-md transition flex items-center gap-1.5">' +
+                '<i class="fa-solid fa-arrows-rotate"></i>' +
+                '<span>همگام‌سازی فوری</span>' +
+              '</button>' +
+            '</div>' +
           '</div>' +
         '</div>';
       }).join('');
+    }
+
+    function showPanelCoverageDetails(panelId) {
+      const cov = cachedPanelCoverage && cachedPanelCoverage[panelId];
+      if (!cov) return;
+      const missing = Array.isArray(cov.missing_users) ? cov.missing_users : [];
+      const stale = Array.isArray(cov.stale_users) ? cov.stale_users : [];
+      const reasonMap = {
+        missing_mapping: 'عدم وجود اکانت روی پنل',
+        empty_sub: 'ساب‌لینک خالی (0 نود)',
+        fetch_error: 'خطای ارتباط/تایم‌اوت ساب‌لینک',
+        stale_fallback: 'استفاده از کش ۳۰ دقیقه‌ای'
+      };
+      let html = '<div class="text-right text-xs space-y-2 max-h-72 overflow-y-auto" dir="rtl">';
+      if (missing.length > 0) {
+        html += '<div class="font-bold text-rose-400">کاربران بدون لینک (' + missing.length + '):</div>';
+        missing.forEach(u => {
+          const rTxt = reasonMap[u.reason] || u.reason || 'نامشخص';
+          html += '<div class="p-2 rounded-lg bg-rose-500/10 border border-rose-500/30 flex items-center justify-between gap-2">' +
+            '<span>' + escHtml(u.name || u.pin) + ' <span class="font-mono text-slate-400">(' + escHtml(u.pin) + ')</span></span>' +
+            '<span class="text-rose-300">' + escHtml(rTxt) + '</span>' +
+          '</div>';
+        });
+      }
+      if (stale.length > 0) {
+        html += '<div class="font-bold text-amber-400 pt-2">کاربران با کش موقت (' + stale.length + '):</div>';
+        stale.forEach(u => {
+          html += '<div class="p-2 rounded-lg bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-2">' +
+            '<span>' + escHtml(u.name || u.pin) + ' <span class="font-mono text-slate-400">(' + escHtml(u.pin) + ')</span></span>' +
+            '<span class="text-amber-300">کش ۳۰ دقیقه‌ای</span>' +
+          '</div>';
+        });
+      }
+      if (missing.length === 0 && stale.length === 0) {
+        html += '<div class="text-emerald-400 font-bold">همه کاربران مجاز دارای لینک زنده هستند.</div>';
+      }
+      html += '</div>';
+      Swal.fire({
+        title: 'گزارش پوشش: ' + escHtml(cov.panel_name || panelId),
+        html: html,
+        confirmButtonText: 'بستن',
+        background: '#0f172a',
+        color: '#f8fafc'
+      });
+    }
+
+    async function repairPanelCoverage(panelId) {
+      Swal.fire({
+        title: 'در حال بررسی و ترمیم...',
+        text: 'لطفاً صبر کنید تا مپینگ و لینک‌های ناقص بررسی و ترمیم شوند.',
+        allowOutsideClick: false,
+        didOpen: () => Swal.showLoading(),
+        background: '#0f172a',
+        color: '#f8fafc'
+      });
+      try {
+        const { ok, data } = await fetchJson('/api/v1/admin/panels/repair', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'X-Admin-Token': currentToken },
+          body: JSON.stringify({ panel_id: panelId })
+        });
+        if (!ok || !data || !data.success) {
+          Swal.fire({ icon: 'error', title: 'خطا', text: (data && data.error) || 'ترمیم ناموفق بود', background: '#0f172a', color: '#f8fafc' });
+          return;
+        }
+        await loadPanels();
+        const healed = (data.coverage && data.coverage.healed_count) || 0;
+        const pCov = (data.coverage && data.coverage.panels && data.coverage.panels[panelId]) || {};
+        const stillMissing = pCov.missing_count || 0;
+        Swal.fire({
+          icon: stillMissing === 0 ? 'success' : 'warning',
+          title: stillMissing === 0 ? 'ترمیم کامل شد' : 'ترمیم انجام شد (موارد باقی‌مانده)',
+          text: healed + ' کاربر ترمیم شد • ' + (pCov.healthy_count || 0) + '/' + (pCov.eligible_count || 0) + ' سالم' + (stillMissing > 0 ? (' • ' + stillMissing + ' ناقص') : ''),
+          background: '#0f172a',
+          color: '#f8fafc'
+        });
+      } catch (err) {
+        Swal.fire({ icon: 'error', title: 'خطای ارتباط', text: String(err), background: '#0f172a', color: '#f8fafc' });
+      }
     }
 
     let pendingGoGuardSelectedServices = [1];

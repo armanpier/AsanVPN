@@ -456,6 +456,422 @@ def is_panel_degraded(panel_id: str, now_ts: int = None) -> bool:
         return len(ok_cohorts) == 0 and len(fail_cohorts) >= 2 and total_fails >= 4
 
 
+# ==========================================
+# UNIVERSAL PANEL VERSION, COVERAGE & ALERTS
+# ==========================================
+PANELS_VERSION_KEY = "__CONFIG_PANELS_VERSION__"
+PANEL_COVERAGE_KEY = "__PANEL_COVERAGE_STATUS__"
+PANEL_ALERT_STATE_KEY = "__PANEL_ALERT_STATE__"
+PANEL_STALE_NODE_TTL_SEC = 1800  # 30 minutes
+PANEL_ALERT_MISSING_AGE_SEC = 900  # 15 minutes
+PANEL_ALERT_COOLDOWN_SEC = 1800  # 30 minutes
+_PANEL_AUDIT_LOCK = threading.Lock()
+_TELEGRAM_ENV_PATH = "/root/asanvpn-bot/.env"
+
+
+def get_panels_version() -> int:
+    try:
+        raw = db.get(PANELS_VERSION_KEY)
+        if raw is not None and str(raw).strip().isdigit():
+            return max(1, int(str(raw).strip()))
+    except Exception:
+        pass
+    return 1
+
+
+def bump_panels_version() -> int:
+    next_ver = max(int(time.time()), get_panels_version() + 1)
+    try:
+        db.put(PANELS_VERSION_KEY, str(next_ver))
+    except Exception as e:
+        logging.warning(f"[PanelsVersion] Failed to bump version: {e}")
+    return next_ver
+
+
+def _is_user_active_for_audit(user_data: dict, now_ts: int) -> bool:
+    if not isinstance(user_data, dict):
+        return False
+    pin = str(user_data.get("pin") or "").strip()
+    if not (pin.isdigit() and len(pin) in (8, 10)):
+        return False
+    if user_data.get("active", True) is False:
+        return False
+    exp_ts = pqs.parse_epoch_seconds(user_data.get("expires_at"))
+    if exp_ts and exp_ts > 1000000000 and exp_ts <= now_ts:
+        return False
+    total_b = safe_int(user_data.get("traffic_total_bytes"), 0)
+    rem_raw = user_data.get("traffic_remaining_bytes")
+    if total_b > 0 and rem_raw is not None and safe_int(rem_raw, 1) <= 0:
+        return False
+    return True
+
+
+def _load_telegram_admin_config() -> tuple:
+    """Loads BOT_TOKEN and ADMIN_IDS from env or /root/asanvpn-bot/.env (never hardcoded)."""
+    bot_token = str(os.environ.get("BOT_TOKEN") or "").strip()
+    admin_ids_raw = str(os.environ.get("ADMIN_IDS") or "").strip()
+    if (not bot_token or not admin_ids_raw) and os.path.exists(_TELEGRAM_ENV_PATH):
+        try:
+            with open(_TELEGRAM_ENV_PATH, "r", encoding="utf-8") as ef:
+                for line in ef:
+                    line = line.strip()
+                    if not line or line.startswith("#") or "=" not in line:
+                        continue
+                    k, v = line.split("=", 1)
+                    k = k.strip()
+                    v = v.strip().strip('"').strip("'")
+                    if k == "BOT_TOKEN" and not bot_token:
+                        bot_token = v
+                    elif k == "ADMIN_IDS" and not admin_ids_raw:
+                        admin_ids_raw = v
+        except Exception as e:
+            logging.warning(f"[PanelAlert] Failed reading Telegram env file: {e}")
+    admin_ids = []
+    for part in admin_ids_raw.split(","):
+        part = part.strip()
+        if part.lstrip("-").isdigit():
+            try:
+                admin_ids.append(int(part))
+            except Exception:
+                pass
+    return bot_token, admin_ids
+
+
+def _send_telegram_admin_message(text: str) -> bool:
+    bot_token, admin_ids = _load_telegram_admin_config()
+    if not bot_token or not admin_ids:
+        return False
+    sent_any = False
+    url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
+    for chat_id in admin_ids:
+        try:
+            payload = json.dumps({
+                "chat_id": chat_id,
+                "text": text,
+                "disable_web_page_preview": True,
+            }, ensure_ascii=False).encode("utf-8")
+            req = urllib.request.Request(
+                url,
+                data=payload,
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=8, context=INSECURE_SSL_CTX) as res:
+                if 200 <= res.status < 300:
+                    sent_any = True
+        except Exception as e:
+            logging.warning(f"[PanelAlert] Telegram send failed for admin {chat_id}: {e}")
+    return sent_any
+
+
+def maybe_send_admin_panel_alert(coverage_report: dict, now_ts: int = None) -> dict:
+    """
+    Sends rate-limited Persian Telegram alerts to admins when a panel has:
+    - > 1 missing eligible user, OR
+    - any missing eligible user for >= 15 minutes (900s).
+    Enforces 30-minute (1800s) per-panel cooldown and sends recovery notices when back to 100%.
+    """
+    now = int(now_ts if now_ts is not None else time.time())
+    try:
+        raw_state = db.get(PANEL_ALERT_STATE_KEY)
+        alert_state = json.loads(raw_state) if raw_state else {}
+        if not isinstance(alert_state, dict):
+            alert_state = {}
+    except Exception:
+        alert_state = {}
+
+    panels_cov = (coverage_report or {}).get("panels") or {}
+    state_changed = False
+    sent_events = []
+
+    for pid, p_cov in panels_cov.items():
+        if not isinstance(p_cov, dict):
+            continue
+        p_name = str(p_cov.get("panel_name") or pid)
+        eligible = safe_int(p_cov.get("eligible_count"), 0)
+        healthy = safe_int(p_cov.get("healthy_count"), 0)
+        missing_users = p_cov.get("missing_users") or []
+        missing_count = len(missing_users)
+        stale_count = safe_int(p_cov.get("stale_count"), 0)
+        missing_since = p_cov.get("last_missing_since")
+        missing_age = (now - int(missing_since)) if (missing_since and missing_count > 0) else 0
+
+        st = alert_state.get(pid) if isinstance(alert_state.get(pid), dict) else {}
+        was_alerting = bool(st.get("alerting", False))
+        last_alert_at = safe_int(st.get("last_alert_at"), 0)
+
+        should_alert = (missing_count > 1) or (missing_count >= 1 and missing_age >= PANEL_ALERT_MISSING_AGE_SEC)
+
+        if should_alert:
+            if (now - last_alert_at) >= PANEL_ALERT_COOLDOWN_SEC:
+                sample_lines = []
+                for mu in missing_users[:6]:
+                    mu_pin = str(mu.get("pin") or "")
+                    mu_name = str(mu.get("name") or mu_pin)
+                    mu_reason = str(mu.get("reason") or "missing")
+                    sample_lines.append(f"• {mu_name} ({mu_pin}): {mu_reason}")
+                if missing_count > 6:
+                    sample_lines.append(f"• ... و {missing_count - 6} کاربر دیگر")
+                mins = max(0, missing_age // 60)
+                msg = (
+                    f"⚠️ هشدار پوشش پنل: {p_name}\n"
+                    f"وضعیت: {healthy}/{eligible} کاربر سالم"
+                    + (f" • {stale_count} با کش موقت" if stale_count > 0 else "")
+                    + f"\nکاربران بدون لینک: {missing_count} نفر"
+                    + (f" (مدت اختلال: {mins} دقیقه)" if mins > 0 else "")
+                    + "\n\n"
+                    + "\n".join(sample_lines)
+                )
+                if _send_telegram_admin_message(msg):
+                    sent_events.append({"panel_id": pid, "type": "alert", "missing": missing_count})
+                alert_state[pid] = {"alerting": True, "last_alert_at": now}
+                state_changed = True
+        elif missing_count == 0 and was_alerting:
+            msg = f"✅ رفع شد: پنل {p_name} دوباره کامل شد ({healthy}/{eligible} کاربر دارای لینک زنده)."
+            if _send_telegram_admin_message(msg):
+                sent_events.append({"panel_id": pid, "type": "recovery", "missing": 0})
+            alert_state[pid] = {"alerting": False, "last_alert_at": last_alert_at}
+            state_changed = True
+
+    if state_changed:
+        try:
+            db.put(PANEL_ALERT_STATE_KEY, json.dumps(alert_state, ensure_ascii=False))
+        except Exception as e:
+            logging.warning(f"[PanelAlert] Failed persisting alert state: {e}")
+
+    return {"sent": sent_events, "state": alert_state}
+
+
+def _apply_stale_node_retention(
+    user_data: dict,
+    p_id: str,
+    p_name: str,
+    p_priority: int,
+    fresh_nodes: list,
+    reason_on_empty: str,
+    now_ts: int,
+) -> tuple:
+    """
+    Maintains per-panel `panel_nodes_cache` (30-min TTL) and `panel_fetch_status`.
+    Returns (nodes_to_use, is_stale).
+    """
+    p_cache = user_data.get("panel_nodes_cache")
+    if not isinstance(p_cache, dict):
+        p_cache = {}
+    p_status = user_data.get("panel_fetch_status")
+    if not isinstance(p_status, dict):
+        p_status = {}
+
+    if fresh_nodes:
+        capped = list(fresh_nodes[:150])
+        p_cache[p_id] = {"nodes": capped, "updated_at": now_ts}
+        p_status[p_id] = {
+            "ok": True,
+            "stale": False,
+            "reason": "",
+            "updated_at": now_ts,
+            "node_count": len(capped),
+        }
+        user_data["panel_nodes_cache"] = p_cache
+        user_data["panel_fetch_status"] = p_status
+        return capped, False
+
+    cached_entry = p_cache.get(p_id) if isinstance(p_cache.get(p_id), dict) else None
+    cached_nodes = cached_entry.get("nodes") if cached_entry else None
+    cached_ts = safe_int(cached_entry.get("updated_at"), 0) if cached_entry else 0
+
+    if isinstance(cached_nodes, list) and cached_nodes and cached_ts > 0 and (now_ts - cached_ts) <= PANEL_STALE_NODE_TTL_SEC:
+        retained = []
+        for old_n in cached_nodes:
+            if isinstance(old_n, dict):
+                kept = dict(old_n)
+                kept["panel_id"] = p_id
+                kept["panel_name"] = p_name
+                kept["panel_priority"] = p_priority
+                retained.append(kept)
+        if retained:
+            p_status[p_id] = {
+                "ok": False,
+                "stale": True,
+                "reason": "stale_fallback",
+                "updated_at": now_ts,
+                "cache_updated_at": cached_ts,
+                "node_count": len(retained),
+            }
+            user_data["panel_nodes_cache"] = p_cache
+            user_data["panel_fetch_status"] = p_status
+            return retained, True
+
+    p_status[p_id] = {
+        "ok": False,
+        "stale": False,
+        "reason": reason_on_empty or "empty_sub",
+        "updated_at": now_ts,
+        "node_count": 0,
+    }
+    user_data["panel_nodes_cache"] = p_cache
+    user_data["panel_fetch_status"] = p_status
+    return [], False
+
+
+def get_panel_coverage_snapshot() -> dict:
+    try:
+        raw = db.get(PANEL_COVERAGE_KEY)
+        if raw:
+            data = json.loads(raw)
+            if isinstance(data, dict):
+                return data
+    except Exception:
+        pass
+    return {"updated_at": 0, "panels": {}}
+
+
+def audit_and_heal_panel_coverage(
+    panels: list = None,
+    target_panel_id: str = None,
+    attempt_heal: bool = True,
+    trigger_alert: bool = True,
+    now_ts: int = None,
+) -> dict:
+    """
+    Universal coverage audit & auto-heal across all configured panels.
+    Strictly respects tier rules (normal/vip/unlimited) and custom_panel_override=True locks.
+    Saves report to __PANEL_COVERAGE_STATUS__ and triggers rate-limited Telegram admin alerts.
+    """
+    with _PANEL_AUDIT_LOCK:
+        now = int(now_ts if now_ts is not None else time.time())
+        if panels is None:
+            raw_p = db.get("__CONFIG_PANELS__")
+            try:
+                panels = json.loads(raw_p) if raw_p else list(DEFAULT_INITIAL_PANELS)
+            except Exception:
+                panels = list(DEFAULT_INITIAL_PANELS)
+
+        prev_cov = get_panel_coverage_snapshot()
+        prev_panels_cov = prev_cov.get("panels") if isinstance(prev_cov.get("panels"), dict) else {}
+
+        all_users = db.get_all_full_users()
+        active_users = [u for u in all_users if _is_user_active_for_audit(u, now)]
+
+        report_panels = dict(prev_panels_cov)
+        target_pids = [target_panel_id] if target_panel_id else [p.get("id") for p in panels if p.get("id")]
+        panels_by_id = {p.get("id"): p for p in panels if p.get("id")}
+
+        # Keep existing cache untouched for non-targeted panels; drop deleted panels
+        for old_pid in list(report_panels.keys()):
+            if old_pid not in panels_by_id:
+                del report_panels[old_pid]
+
+        healed_total = 0
+
+        for pid in target_pids:
+            panel = panels_by_id.get(pid)
+            if not panel:
+                continue
+            p_name = str(panel.get("name") or pid)
+            eligible_count = 0
+            healthy_count = 0
+            stale_users = []
+            missing_users = []
+
+            for idx, u in enumerate(active_users):
+                pin = str(u.get("pin") or "").strip()
+                if not pin:
+                    continue
+                eff_pids = get_effective_panel_ids_for_user(u, panels)
+                if pid not in eff_pids:
+                    continue
+                eligible_count += 1
+
+                def _classify_user(u_rec: dict) -> tuple:
+                    maps = u_rec.get("remote_panel_mappings") or {}
+                    mp = maps.get(pid) if isinstance(maps, dict) else None
+                    has_map = bool(isinstance(mp, dict) and (mp.get("subUrl") or mp.get("username")))
+                    c_nodes = u_rec.get("cached_nodes") or []
+                    live_node_cnt = sum(1 for n in c_nodes if isinstance(n, dict) and n.get("panel_id") == pid)
+                    f_status = (u_rec.get("panel_fetch_status") or {}).get(pid) or {}
+                    if has_map and live_node_cnt > 0:
+                        if f_status.get("stale") is True:
+                            return "stale", "stale_fallback"
+                        return "healthy", ""
+                    if not has_map:
+                        return "missing", str(f_status.get("reason") or "missing_mapping")
+                    return "missing", str(f_status.get("reason") or "empty_sub")
+
+                state_kind, reason = _classify_user(u)
+                if state_kind == "missing" and attempt_heal:
+                    pre_ts = u.get("updated_at")
+                    try:
+                        healed_u = sync_user_to_panels(dict(u), target_panel_ids=[pid], allow_create=True)
+                        fresh_raw = db.get(pin)
+                        if fresh_raw and json.loads(fresh_raw).get("updated_at") == pre_ts:
+                            db.put(pin, json.dumps(healed_u, ensure_ascii=False), sync_3xui=(panel.get("type") == "3xui"))
+                            u = healed_u
+                            active_users[idx] = healed_u
+                        new_kind, new_reason = _classify_user(u)
+                        if new_kind != "missing":
+                            healed_total += 1
+                        state_kind, reason = new_kind, new_reason
+                    except Exception as he:
+                        reason = f"heal_error:{type(he).__name__}"
+                        logging.warning(f"[PanelAudit] Auto-heal failed for {pid}/{pin}: {he}")
+
+                u_entry = {
+                    "pin": pin,
+                    "name": str(u.get("name") or pin),
+                    "reason": reason,
+                }
+                if state_kind == "healthy":
+                    healthy_count += 1
+                elif state_kind == "stale":
+                    stale_users.append(u_entry)
+                else:
+                    missing_users.append(u_entry)
+
+            prev_p = prev_panels_cov.get(pid) if isinstance(prev_panels_cov.get(pid), dict) else {}
+            if missing_users:
+                last_missing_since = safe_int(prev_p.get("last_missing_since"), 0) or now
+                status_str = "missing"
+            elif stale_users:
+                last_missing_since = None
+                status_str = "stale"
+            else:
+                last_missing_since = None
+                status_str = "ok"
+
+            report_panels[pid] = {
+                "panel_id": pid,
+                "panel_name": p_name,
+                "eligible_count": eligible_count,
+                "healthy_count": healthy_count,
+                "stale_count": len(stale_users),
+                "missing_count": len(missing_users),
+                "stale_users": stale_users[:30],
+                "missing_users": missing_users[:30],
+                "status": status_str,
+                "last_missing_since": last_missing_since,
+                "updated_at": now,
+            }
+
+        coverage_report = {
+            "updated_at": now,
+            "healed_count": healed_total,
+            "panels": report_panels,
+        }
+        try:
+            db.put(PANEL_COVERAGE_KEY, json.dumps(coverage_report, ensure_ascii=False))
+        except Exception as e:
+            logging.warning(f"[PanelAudit] Failed persisting coverage report: {e}")
+
+        if trigger_alert:
+            try:
+                maybe_send_admin_panel_alert(coverage_report, now_ts=now)
+            except Exception as ae:
+                logging.warning(f"[PanelAudit] Alert hook error: {ae}")
+
+        return coverage_report
+
+
 def get_panel_health_snapshot(now_ts: int = None) -> dict:
     now = int(now_ts if now_ts is not None else time.time())
     cutoff = now - _PANEL_OUTAGE_WINDOW_SEC
@@ -2328,7 +2744,7 @@ def sync_pasarguard_user(panel, user_data, safe_name, pin, traffic_total_bytes, 
                     except Exception as retry_err:
                         logging.warning(f"[PasarGuard] Retry create failed for {create_uname}: {retry_err}")
             if not matched_uname:
-                # Idempotent recovery on 409 / already-exists: verify owner & bind cleanly
+                # Idempotent recovery on 409 / already-exists: verify owner, search list if needed, and PUT sync
                 try:
                     req_rec = urllib.request.Request(f"{p_url}/api/user/{urllib.parse.quote(create_uname)}", headers=headers)
                     with urllib.request.urlopen(req_rec, timeout=6, context=INSECURE_SSL_CTX) as res_rec:
@@ -2339,8 +2755,54 @@ def sync_pasarguard_user(panel, user_data, safe_name, pin, traffic_total_bytes, 
                                 matched_uname = rec_data.get("username") or create_uname
                                 sub_url = rec_data.get("subscription_url") or ""
                                 used_traffic = safe_int(rec_data.get("used_traffic"))
+                                matched_group_ids = rec_data.get("group_ids") if isinstance(rec_data.get("group_ids"), list) else []
                 except Exception:
                     pass
+            if not matched_uname and pin:
+                try:
+                    offset = 0
+                    while offset < 2000:
+                        req_rl = urllib.request.Request(f"{p_url}/api/users?offset={offset}&limit=100", headers=headers)
+                        with urllib.request.urlopen(req_rl, timeout=8, context=INSECURE_SSL_CTX) as res_rl:
+                            if res_rl.status != 200:
+                                break
+                            users_rl = json.loads(res_rl.read().decode("utf-8")).get("users", [])
+                            if not users_rl:
+                                break
+                            for it in users_rl:
+                                u_it = str(it.get("username") or "")
+                                n_it = str(it.get("note") or "")
+                                if (f"AsanVPN:{pin}" in n_it or re.search(rf"(?<!\d){re.escape(pin)}(?!\d)", u_it) or re.search(rf"(?<!\d){re.escape(pin)}(?!\d)", n_it)):
+                                    if not pqs.is_conflicting_pin_username(u_it, pin):
+                                        matched_uname = u_it
+                                        sub_url = it.get("subscription_url") or ""
+                                        used_traffic = safe_int(it.get("used_traffic"))
+                                        matched_group_ids = it.get("group_ids") if isinstance(it.get("group_ids"), list) else []
+                                        break
+                            if matched_uname or len(users_rl) < 100:
+                                break
+                            offset += 100
+                except Exception:
+                    pass
+            if matched_uname:
+                # Ensure recovered PasarGuard record has live quota, expire, status, and groups
+                rec_put = {
+                    "data_limit": pqs.compute_panel_target_limit(used_traffic, rem_target, is_unlimited) if not is_unlimited else traffic_total_bytes,
+                    "expire": expire_ts if expire_ts and expire_ts > 1000000000 else 0,
+                    "status": "active" if eff_active else "disabled",
+                    "note": panel_note,
+                }
+                if not matched_group_ids and gids:
+                    rec_put["group_ids"] = gids
+                try:
+                    req_rp = urllib.request.Request(f"{p_url}/api/user/{urllib.parse.quote(matched_uname)}", data=json.dumps(rec_put).encode("utf-8"), headers=headers, method="PUT")
+                    with urllib.request.urlopen(req_rp, timeout=8, context=INSECURE_SSL_CTX) as res_rp:
+                        if res_rp.status == 200:
+                            rp_data = json.loads(res_rp.read().decode("utf-8"))
+                            sub_url = rp_data.get("subscription_url") or sub_url
+                            used_traffic = safe_int(rp_data.get("used_traffic"), used_traffic)
+                except Exception as rp_err:
+                    logging.warning(f"[PasarGuard] Recovered PUT sync failed for {matched_uname}: {rp_err}")
         except Exception as cr_err:
             logging.warning(f"[PasarGuard] Create error for {create_uname} on {panel.get('name')}: {cr_err}")
             try:
@@ -2611,20 +3073,50 @@ def sync_goguard_user(panel, user_data, safe_name, pin, traffic_total_bytes, exp
             except Exception:
                 pass
             logging.warning(f"[{log_tag}] Post error for {g_cand}: {pe} {err_b}")
-            # Idempotent recovery on conflict/already-exists
+            # Idempotent recovery on 409 / already-exists: match by PIN in note/username OR exact username, then PUT sync
             try:
+                rec_item = None
                 for it_rec in fetch_goguard_raw_items(g_url, auth_headers=headers):
                     ur_l = str(it_rec.get("username") or "").lower()
                     nr_l = str(it_rec.get("note") or "").lower()
-                    if ur_l == g_cand.lower() and (not pin or f"asanvpn:{pin}" in nr_l or not pqs.is_conflicting_pin_username(ur_l, pin)):
-                        matched_uname = it_rec.get("username") or g_cand
-                        sub_url = it_rec.get("subscription_link") or ""
-                        if not sub_url and it_rec.get("access_key") and sub_base:
-                            sub_url = f"{sub_base}/access/{it_rec['access_key']}"
-                        used_traffic = safe_int(it_rec.get("total_usage"))
+                    if pin and "asanvpn:" in nr_l and f"asanvpn:{pin.lower()}" not in nr_l:
+                        continue
+                    pin_match = bool(pin) and (
+                        f"asanvpn:{pin.lower()}" in nr_l
+                        or pin.lower() in nr_l
+                        or bool(re.search(rf"(?<!\d){re.escape(pin)}(?!\d)", ur_l))
+                    )
+                    if pin_match or (ur_l == g_cand.lower() and (not pin or not pqs.is_conflicting_pin_username(ur_l, pin))):
+                        rec_item = it_rec
                         break
-            except Exception:
-                pass
+                if rec_item:
+                    matched_uname = rec_item.get("username") or g_cand
+                    sub_url = rec_item.get("subscription_link") or ""
+                    if not sub_url and rec_item.get("access_key") and sub_base:
+                        sub_url = f"{sub_base}/access/{rec_item['access_key']}"
+                    used_traffic = safe_int(rec_item.get("total_usage"))
+                    rec_eff_limit = pqs.compute_panel_target_limit(used_traffic, rem_target, is_unlimited) if not is_unlimited else traffic_total_bytes
+                    rec_put_body = {
+                        "usernames": [matched_uname],
+                        "limit_usage": rec_eff_limit,
+                        "limit_expire": safe_limit_expire,
+                        "enabled": eff_active,
+                        "services": target_services,
+                        "note": gg_note,
+                    }
+                    if tg_id_str:
+                        rec_put_body["telegram_id"] = tg_id_str
+                    req_rp = urllib.request.Request(f"{g_url}/api/subscriptions", data=json.dumps(rec_put_body).encode("utf-8"), headers=headers, method="PUT")
+                    with urllib.request.urlopen(req_rp, timeout=8, context=INSECURE_SSL_CTX):
+                        logging.info(f"[{log_tag}] Recovered & synced conflict subscription for {matched_uname}")
+                    prev_enabled_rec = pqs.parse_goguard_enabled(rec_item)
+                    if prev_enabled_rec != eff_active:
+                        tog_ep = "enable" if eff_active else "disable"
+                        req_tog = urllib.request.Request(f"{g_url}/api/subscriptions/{tog_ep}", data=json.dumps({"usernames": [matched_uname]}).encode("utf-8"), headers=headers, method="POST")
+                        with urllib.request.urlopen(req_tog, timeout=6, context=INSECURE_SSL_CTX):
+                            pass
+            except Exception as rec_err:
+                logging.warning(f"[{log_tag}] Conflict recovery warning for {g_cand}: {rec_err}")
 
     if sub_url and sub_url.startswith("/") and sub_base:
         sub_url = sub_base + sub_url
@@ -3201,7 +3693,9 @@ def sync_user_to_panels(user_data, target_panel_ids=None, allow_create: bool = F
             if used_tr > max_used_traffic:
                 max_used_traffic = used_tr
 
-            p_nodes_added = 0
+            p_now = int(time.time())
+            p_fresh_nodes = []
+            fetch_err_reason = "empty_sub" if sub_url else "missing_mapping"
             if sub_url:
                 assigned_sub_urls.append(sub_url)
                 mappings[p_id] = {
@@ -3214,25 +3708,36 @@ def sync_user_to_panels(user_data, target_panel_ids=None, allow_create: bool = F
                     for r_line in s_data.get("nodes_raw", []):
                         node_obj = parse_raw_proxy_link(r_line, panel_id=p_id, panel_name=p_name, priority=p_priority)
                         if node_obj:
-                            all_cached_nodes.append(node_obj)
-                            p_nodes_added += 1
+                            p_fresh_nodes.append(node_obj)
+                    if not p_fresh_nodes:
+                        fetch_err_reason = "empty_sub"
                 except Exception as fe:
+                    fetch_err_reason = "fetch_error"
                     logging.warning(f"Error fetching subscription nodes for {p_id}: {fe}")
-            if p_type == "3xui" and p_nodes_added == 0:
+            if p_type == "3xui" and not p_fresh_nodes:
                 live_3xui = get_live_3xui_nodes_for_user(user_data)
                 for n in live_3xui:
                     n["panel_id"] = p_id
                     n["panel_name"] = p_name
                     n["panel_priority"] = p_priority
-                    all_cached_nodes.append(n)
-                    p_nodes_added += 1
-            if p_nodes_added == 0 and target_panel_ids is not None and p_id not in target_panel_ids and prev_nodes_by_pid.get(p_id):
+                    p_fresh_nodes.append(n)
+            kept_nodes, _is_stale = _apply_stale_node_retention(
+                user_data,
+                p_id,
+                p_name,
+                p_priority,
+                p_fresh_nodes,
+                fetch_err_reason,
+                p_now,
+            )
+            if not kept_nodes and target_panel_ids is not None and p_id not in target_panel_ids and prev_nodes_by_pid.get(p_id):
                 for prev_n in prev_nodes_by_pid[p_id]:
                     kept = dict(prev_n)
                     kept["panel_id"] = p_id
                     kept["panel_name"] = p_name
                     kept["panel_priority"] = p_priority
-                    all_cached_nodes.append(kept)
+                    kept_nodes.append(kept)
+            all_cached_nodes.extend(kept_nodes)
         else:
             has_disabled_acct = bool((disabled_maps.get(p_id) or {}).get("username"))
             should_disable = (p_id in mappings) or (
@@ -3597,8 +4102,8 @@ class Database:
                 if isinstance(k, str) and k.isdigit() and len(k) in (8, 10):
                     try:
                         parsed_u = json.loads(v) if isinstance(v, str) else v
-                        if isinstance(parsed_u, dict) and "cached_nodes" in parsed_u:
-                            parsed_u = {uk: uv for uk, uv in parsed_u.items() if uk != "cached_nodes"}
+                        if isinstance(parsed_u, dict) and ("cached_nodes" in parsed_u or "panel_nodes_cache" in parsed_u):
+                            parsed_u = {uk: uv for uk, uv in parsed_u.items() if uk not in ("cached_nodes", "panel_nodes_cache")}
                             compact_kv[k] = json.dumps(parsed_u, ensure_ascii=False)
                             continue
                     except Exception:
@@ -3963,20 +4468,32 @@ def run_traffic_sync_cycle(force_min_baseline: bool = False):
 
                     tier_nodes_map = {}
                     zero_node_pids = set()
+                    fresh_by_pid = {}
+                    panel_meta_by_pid = {}
+                    fetch_err_by_pid = {}
+                    cycle_now = int(time.time())
                     for p_priority in sorted(sub_by_priority.keys()):
                         tier_nodes_map[p_priority] = []
                         for s_url, p_id, p_name in sub_by_priority[p_priority]:
-                            sub_data = fetch_subscription_data(s_url, timeout=7)
+                            panel_meta_by_pid[p_id] = (p_name, p_priority)
+                            try:
+                                sub_data = fetch_subscription_data(s_url, timeout=7)
+                                raw_lines = sub_data.get("nodes_raw") or []
+                            except Exception as sub_fe:
+                                raw_lines = []
+                                fetch_err_by_pid[p_id] = "fetch_error"
+                                logging.warning(f"[BackgroundSync] Sub fetch error for {pin}/{p_id}: {sub_fe}")
                             panel_node_cnt = 0
-                            for r_line in sub_data["nodes_raw"]:
+                            for r_line in raw_lines:
                                 node_obj = parse_raw_proxy_link(r_line, panel_id=p_id, panel_name=p_name, priority=p_priority)
                                 if not node_obj:
                                     continue
                                 if panel_node_cnt < 150:
-                                    tier_nodes_map[p_priority].append(node_obj)
+                                    fresh_by_pid.setdefault(p_id, []).append(node_obj)
                                     panel_node_cnt += 1
                             if panel_node_cnt == 0 and p_id != "custom_panel":
                                 zero_node_pids.add(p_id)
+                                fetch_err_by_pid.setdefault(p_id, "empty_sub")
 
                     if zero_node_pids:
                         try:
@@ -3989,13 +4506,29 @@ def run_traffic_sync_cycle(force_min_baseline: bool = False):
                                     if p_id in zero_node_pids:
                                         healed_sub = ((u.get("remote_panel_mappings") or {}).get(p_id) or {}).get("subUrl") or s_url
                                         if healed_sub in sub_urls_healed or healed_sub == s_url:
-                                            sub_data2 = fetch_subscription_data(healed_sub, timeout=7)
-                                            for r_line in sub_data2["nodes_raw"][:150]:
-                                                node_obj = parse_raw_proxy_link(r_line, panel_id=p_id, panel_name=p_name, priority=p_priority)
-                                                if node_obj:
-                                                    tier_nodes_map[p_priority].append(node_obj)
+                                            try:
+                                                sub_data2 = fetch_subscription_data(healed_sub, timeout=7)
+                                                for r_line in (sub_data2.get("nodes_raw") or [])[:150]:
+                                                    node_obj = parse_raw_proxy_link(r_line, panel_id=p_id, panel_name=p_name, priority=p_priority)
+                                                    if node_obj:
+                                                        fresh_by_pid.setdefault(p_id, []).append(node_obj)
+                                            except Exception:
+                                                fetch_err_by_pid[p_id] = "fetch_error"
                         except Exception as heal_err:
                             logging.warning(f"[BackgroundSync] Self-heal for empty sub nodes failed ({pin}): {heal_err}")
+
+                    for p_id, (p_name, p_priority) in panel_meta_by_pid.items():
+                        kept_nodes, _is_stale = _apply_stale_node_retention(
+                            u,
+                            p_id,
+                            p_name,
+                            p_priority,
+                            fresh_by_pid.get(p_id, []),
+                            fetch_err_by_pid.get(p_id, "empty_sub"),
+                            cycle_now,
+                        )
+                        tier_nodes_map.setdefault(p_priority, []).extend(kept_nodes)
+                        changed = True
 
                     combined_nodes = []
                     for p_priority in sorted(tier_nodes_map.keys()):
@@ -4016,6 +4549,10 @@ def run_traffic_sync_cycle(force_min_baseline: bool = False):
                         db.put(pin, json.dumps(u, ensure_ascii=False), sync_3xui=bool(dirty_pids or extra_panel_mapping or force_min_baseline))
 
             db.dump_to_backup_file()
+            try:
+                audit_and_heal_panel_coverage(panels=current_panels, attempt_heal=True, trigger_alert=True)
+            except Exception as audit_e:
+                logging.warning(f"[PanelAudit] Cycle audit error: {audit_e}")
             try:
                 probe_goguard_gemini_ports(force=False)
             except Exception as gg_probe_e:
@@ -5510,7 +6047,11 @@ class RequestHandler(BaseHTTPRequestHandler):
                 return self.send_json(401, {"error": "Unauthorized", "message": "رمز عبور یا توکن مدیریت نامعتبر است"})
             panels_json = db.get("__CONFIG_PANELS__")
             panels = json.loads(panels_json) if panels_json else DEFAULT_INITIAL_PANELS
-            return self.send_json(200, {"panels": panels})
+            return self.send_json(200, {
+                "panels": panels,
+                "panels_version": get_panels_version(),
+                "coverage": get_panel_coverage_snapshot(),
+            })
 
         # ADMIN: Download / Export Full System Backup
         if path in ["/api/v1/admin/backup/download", "/api/v1/admin/backup/export", "/api/v1/admin/backup"]:
@@ -5953,8 +6494,10 @@ class RequestHandler(BaseHTTPRequestHandler):
                     if not new_panels and not body.get("allow_empty"):
                         return self.send_json(400, {"error": "Refusing to overwrite panels with empty list."})
                     db.put("__CONFIG_PANELS__", json.dumps(new_panels, ensure_ascii=False))
+                    new_ver = bump_panels_version()
                     db.dump_to_backup_file()
-                    return self.send_json(200, {"success": True, "message": "لیست پنل‌ها با موفقیت ذخیره گردید."})
+                    threading.Thread(target=lambda: audit_and_heal_panel_coverage(panels=new_panels, attempt_heal=True, trigger_alert=True), daemon=True).start()
+                    return self.send_json(200, {"success": True, "panels_version": new_ver, "message": "لیست پنل‌ها با موفقیت ذخیره گردید."})
 
                 # Case B: Single panel save / edit (Sent from dashboard panel modal)
                 target_id = body.get("id") or ""
@@ -6037,6 +6580,7 @@ class RequestHandler(BaseHTTPRequestHandler):
                     existing_panels.append(saved_panel)
 
                 db.put("__CONFIG_PANELS__", json.dumps(existing_panels, ensure_ascii=False))
+                new_ver = bump_panels_version()
                 # Immediately update panel_priority & panel_name inside all users' cached_nodes so priorities shift in <10ms
                 try:
                     prio_by_id = {p["id"]: int(p.get("priority", 1)) for p in existing_panels if p.get("id")}
@@ -6088,6 +6632,10 @@ class RequestHandler(BaseHTTPRequestHandler):
                     except Exception as gg_be:
                         logging.warning(f"[Guard/SolidLayer] Batch service push warning: {gg_be}")
                     run_traffic_sync_cycle()
+                    try:
+                        audit_and_heal_panel_coverage(panels=existing_panels, attempt_heal=True, trigger_alert=True)
+                    except Exception as audit_bg_e:
+                        logging.warning(f"[PanelAudit] BG audit after panel save error: {audit_bg_e}")
                 try:
                     threading.Thread(target=apply_panel_update_bg, daemon=True).start()
                 except Exception as te:
@@ -6095,6 +6643,7 @@ class RequestHandler(BaseHTTPRequestHandler):
                 return self.send_json(200, {
                     "success": True,
                     "panel": saved_panel,
+                    "panels_version": new_ver,
                     "message": "مشخصات پنل با موفقیت ذخیره گردید."
                 })
 
@@ -6141,8 +6690,28 @@ class RequestHandler(BaseHTTPRequestHandler):
                 existing_panels = json.loads(panels_raw) if panels_raw else []
                 new_panels = [p for p in existing_panels if p.get("id") != target_id]
                 db.put("__CONFIG_PANELS__", json.dumps(new_panels, ensure_ascii=False))
+                new_ver = bump_panels_version()
                 db.dump_to_backup_file()
-                return self.send_json(200, {"success": True, "message": "پنل مورد نظر با موفقیت حذف گردید."})
+                return self.send_json(200, {"success": True, "panels_version": new_ver, "message": "پنل مورد نظر با موفقیت حذف گردید."})
+
+            # ADMIN: Repair missing panel mappings & nodes universally
+            if path == "/api/v1/admin/panels/repair":
+                target_pid = str(body.get("panel_id") or "").strip() or None
+                try:
+                    cov = audit_and_heal_panel_coverage(
+                        target_panel_id=target_pid,
+                        attempt_heal=True,
+                        trigger_alert=True,
+                    )
+                    return self.send_json(200, {
+                        "success": True,
+                        "coverage": cov,
+                        "panels_version": get_panels_version(),
+                        "message": f"بررسی و ترمیم انجام شد ({cov.get('healed_count', 0)} مورد ترمیم شد).",
+                    })
+                except Exception as rep_e:
+                    logging.warning(f"[PanelRepair] Repair error: {rep_e}")
+                    return self.send_json(500, {"success": False, "error": str(rep_e)})
 
             # ADMIN: Backup Restore / Import
             if path in ["/api/v1/admin/backup/restore", "/api/v1/admin/backup/import"]:
@@ -6738,6 +7307,7 @@ class RequestHandler(BaseHTTPRequestHandler):
             return self.send_json(200, {
                 "status": "valid",
                 "server_time": now,
+                "panels_version": get_panels_version(),
                 "user_info": self._build_user_info(pin, user, devices, max_dev, now),
                 "telemetry": get_telemetry_config(),
             })
@@ -6980,6 +7550,7 @@ class RequestHandler(BaseHTTPRequestHandler):
             return self.send_json(200, {
                 "status": "success",
                 "server_time": now,
+                "panels_version": get_panels_version(),
                 "user_info": self._build_user_info(pin, user, devices, max_dev, now),
                 "nodes": nodes,
                 "gemini_guard_nodes": gemini_guard_nodes,

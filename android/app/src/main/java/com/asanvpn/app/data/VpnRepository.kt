@@ -428,7 +428,12 @@ class VpnRepository(private val context: Context) {
      * Never falls back to cached nodes: returns Result.failure(AuthRevokedException) on revocation or a normal
      * failure on transient network unavailability.
      */
-    suspend fun checkSessionValidity(pin: String): Result<UserInfo?> = withContext(Dispatchers.IO) {
+    data class SessionCheckMeta(val userInfo: UserInfo?, val panelsVersion: Long?)
+
+    suspend fun checkSessionValidity(pin: String): Result<UserInfo?> =
+        checkSessionValidityWithMeta(pin).map { it.userInfo }
+
+    suspend fun checkSessionValidityWithMeta(pin: String): Result<SessionCheckMeta> = withContext(Dispatchers.IO) {
         val deviceId = getDeviceId()
         val payloadJson = gson.toJson(ConnectRequest(pin = pin, deviceId = deviceId))
         val headers = mapOf("X-Session-Check" to "1")
@@ -463,7 +468,7 @@ class VpnRepository(private val context: Context) {
                         prefs.lockoutUntil = 0L
                         persistUserInfo(pin, parsed.userInfo)
                         persistTelemetryConfig(parsed.telemetry)
-                        return@withContext Result.success(parsed.userInfo)
+                        return@withContext Result.success(SessionCheckMeta(parsed.userInfo, parsed.panelsVersion))
                     } else if (parsed != null && parsed.status in REVOKED_STATUSES) {
                         val revoked = revocationException(parsed.status, parsed.messageFa)
                         AppLogger.logUser("❌ وضعیت اشتراک: ${revoked.message}")
@@ -517,6 +522,9 @@ class VpnRepository(private val context: Context) {
                         val cleanNodes = parsed.nodes?.let { cleanNodeRemarks(it) }
                         if (!cleanNodes.isNullOrEmpty()) {
                             prefs.cachedNodesJson = gson.toJson(cleanNodes)
+                        }
+                        if (parsed.panelsVersion != null && parsed.panelsVersion > prefs.lastSeenPanelsVersion) {
+                            prefs.lastSeenPanelsVersion = parsed.panelsVersion
                         }
                         val cleanGuardNodes = parsed.geminiGuardNodes?.let { cleanNodeRemarks(it) }
                         if (cleanGuardNodes != null) {

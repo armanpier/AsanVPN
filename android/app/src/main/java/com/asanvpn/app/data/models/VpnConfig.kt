@@ -35,6 +35,7 @@ data class ConnectResponse(
     @SerializedName("warp_config") val warpConfig: WarpConfig? = null,
     @SerializedName("gemini_guard_nodes") val geminiGuardNodes: List<VpnNode>? = null,
     @SerializedName("telemetry") val telemetry: TelemetryConfig? = null,
+    @SerializedName("panels_version") val panelsVersion: Long? = null,
     @SerializedName("server_time") val serverTime: Long? = null
 )
 

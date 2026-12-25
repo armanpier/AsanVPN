@@ -257,12 +257,15 @@ class PanelSyncDedupTests(unittest.TestCase):
         spec.loader.exec_module(pqs_mod)
         ns["pqs"] = pqs_mod
 
-        # Also pull normalize + get_effective_panel_ids_for_user + sync_user_to_panels
+        # Also pull normalize + get_effective_panel_ids_for_user + _apply_stale_node_retention + sync_user_to_panels
+        ns["PANEL_STALE_NODE_TTL_SEC"] = 1800
+        s0 = SERVER_PY.index("def _apply_stale_node_retention(")
+        e0 = SERVER_PY.index("def get_panel_coverage_snapshot(")
         s1 = SERVER_PY.index("def get_vip_panel_ids(")
         e1 = SERVER_PY.index("def get_3xui_used_bytes_for_user(")
         s2 = SERVER_PY.index("def sync_user_to_panels(")
         e2 = SERVER_PY.index("def delete_user_from_panels(")
-        exec(SERVER_PY[s1:e1] + "\n" + SERVER_PY[s2:e2], ns)
+        exec(SERVER_PY[s0:e0] + "\n" + SERVER_PY[s1:e1] + "\n" + SERVER_PY[s2:e2], ns)
 
         calls = []
         def fake_pg(panel, u, sname, pin, tot, exp, allow_create=False, force_disable=False):

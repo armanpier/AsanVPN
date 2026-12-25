@@ -150,6 +150,7 @@ class PreferencesManager(context: Context) {
         private const val KEY_SEEN_NOTIFICATION_IDS = "seen_broadcast_notification_ids"
         private const val KEY_LAST_NOTIF_CHECK_AT = "last_broadcast_notification_check_at_ms"
         private const val KEY_NOTIF_PERMISSION_ASKED = "notification_permission_asked_once"
+        private const val KEY_LAST_SEEN_PANELS_VERSION = "last_seen_panels_version"
         private const val MAX_SEEN_NOTIFICATION_IDS = 100
 
         fun defaultRevocationMessage(status: String): String = when (status) {
@@ -420,6 +421,10 @@ class PreferencesManager(context: Context) {
         get() = prefs.getBoolean(KEY_NOTIF_PERMISSION_ASKED, false)
         set(value) = prefs.edit().putBoolean(KEY_NOTIF_PERMISSION_ASKED, value).apply()
 
+    var lastSeenPanelsVersion: Long
+        get() = prefs.getLong(KEY_LAST_SEEN_PANELS_VERSION, 0L)
+        set(value) = prefs.edit().putLong(KEY_LAST_SEEN_PANELS_VERSION, value).apply()
+
     val seenNotificationIds: List<String>
         get() {
             val raw = prefs.getString(KEY_SEEN_NOTIFICATION_IDS, "").orEmpty()
@@ -505,6 +510,7 @@ class PreferencesManager(context: Context) {
             .remove(KEY_LOCKOUT_UNTIL)
             .remove(KEY_PENDING_REVOKED_STATUS)
             .remove(KEY_PENDING_REVOKED_MESSAGE)
+            .remove(KEY_LAST_SEEN_PANELS_VERSION)
             .apply()
         NodeMetricsCache.clearAll()
     }

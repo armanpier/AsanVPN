@@ -1430,11 +1430,16 @@ class AsanVpnService : VpnService() {
                         val pin = prefs.savedPin
                         if (pin.isNullOrBlank()) continue
 
+                        val prevPanelsVer = prefs.lastSeenPanelsVersion
                         val res = repo.syncWithWorker(pin)
                         res.onSuccess { response ->
+                            val versionChanged = com.asanvpn.app.util.PanelVersionPolicy.shouldRefreshForPanelsVersion(
+                                response.panelsVersion,
+                                prevPanelsVer
+                            )
                             val nodes = response.nodes
                             if (!nodes.isNullOrEmpty() && prefs.isAutoServerMode) {
-                                checkAndApplyPrioritySwitch(nodes)
+                                checkAndApplyPrioritySwitch(nodes, forceVersionRefresh = versionChanged)
                             }
                             if (isRunning && !isTvMode() && !shouldUseAetherAsPrimaryNow() &&
                                 (prefs.isGeminiOptimizationEnabled || prefs.isPsiphonEnabled)
@@ -2236,7 +2241,10 @@ class AsanVpnService : VpnService() {
 
     private var isPrioritySwitching = false
 
-    private fun checkAndApplyPrioritySwitch(nodes: List<com.asanvpn.app.data.models.VpnNode>) {
+    private fun checkAndApplyPrioritySwitch(
+        nodes: List<com.asanvpn.app.data.models.VpnNode>,
+        forceVersionRefresh: Boolean = false
+    ) {
         if (!isRunning || !prefs.isAutoServerMode || isPrioritySwitching || shouldUseAetherAsPrimaryNow() ||
             (prefs.isEconomyMode && !aetherFallbackActive.get())
         ) return
@@ -2250,7 +2258,8 @@ class AsanVpnService : VpnService() {
         val currentIsGoGuard = currentNode != null && com.asanvpn.app.util.PriorityManager.isGoGuardNode(currentNode)
 
         val topPriority = nodes.mapNotNull { it.panelPriority }.minOrNull() ?: 1
-        if (topPriority < currentTier) {
+        val shouldSwitch = topPriority < currentTier || (forceVersionRefresh && currentNode == null)
+        if (shouldSwitch) {
             isPrioritySwitching = true
             prioritySwitchJob?.cancel()
             prioritySwitchJob = serviceScope.launch(Dispatchers.IO) {
@@ -2427,12 +2436,35 @@ class AsanVpnService : VpnService() {
             stopVpnTunnel(callStopSelf = true)
             return true
         }
-        val checkResult = repo.checkSessionValidity(pin)
+        val checkResult = repo.checkSessionValidityWithMeta(pin)
         val failure = checkResult.exceptionOrNull()
         val revoked = shouldTriggerRevocationLogout(failure)
         if (revoked != null) {
             handleRevokedSession(revoked.status, revoked.message)
             return true
+        }
+        val incomingVer = checkResult.getOrNull()?.panelsVersion
+        val prevVer = prefs.lastSeenPanelsVersion
+        if (com.asanvpn.app.util.PanelVersionPolicy.shouldRefreshForPanelsVersion(incomingVer, prevVer)) {
+            val shouldSwitch = com.asanvpn.app.util.PanelVersionPolicy.shouldForceSwitchOnPanelsVersion(
+                isConnected = isRunning,
+                isAutoServerMode = prefs.isAutoServerMode,
+                isEconomyMode = prefs.isEconomyMode,
+                isAetherPrimary = shouldUseAetherAsPrimaryNow(),
+                versionChanged = true
+            )
+            if (shouldSwitch) {
+                AppLogger.logUser("📡 تغییر اولویت پنل‌ها از سرور شناسایی شد؛ در حال به‌روزرسانی...")
+                val syncRes = repo.syncWithWorker(pin)
+                syncRes.onSuccess { resp ->
+                    val freshNodes = resp.nodes
+                    if (!freshNodes.isNullOrEmpty()) {
+                        checkAndApplyPrioritySwitch(freshNodes, forceVersionRefresh = true)
+                    }
+                }
+            } else if (incomingVer != null) {
+                prefs.lastSeenPanelsVersion = incomingVer
+            }
         }
         return false
     }
