@@ -1,7 +1,13 @@
 import aiosqlite
 import logging
 import time
-from config import DB_PATH, ADMIN_IDS
+from config import (
+    DB_PATH,
+    ADMIN_IDS,
+    SHOP_DEFAULT_USDT_TOMAN_RATE,
+    SHOP_DEFAULT_MARKUP_PCT,
+    SHOP_LOW_BALANCE_USD,
+)
 
 logger = logging.getLogger("Database")
 
@@ -137,7 +143,13 @@ DEFAULT_SETTINGS = {
     "maintenance_mode": "0",
     "admin_bypass_payment": "1",
     "normal_price_per_gb": str(DEFAULT_NORMAL_PRICE_PER_GB),
-    "vip_price_per_gb": str(DEFAULT_VIP_PRICE_PER_GB)
+    "vip_price_per_gb": str(DEFAULT_VIP_PRICE_PER_GB),
+    "shop_enabled": "1",
+    "shop_usdt_toman_rate": str(SHOP_DEFAULT_USDT_TOMAN_RATE),
+    "shop_default_markup_pct": str(int(SHOP_DEFAULT_MARKUP_PCT) if float(SHOP_DEFAULT_MARKUP_PCT).is_integer() else SHOP_DEFAULT_MARKUP_PCT),
+    "shop_round_to_toman": "1000",
+    "shop_min_profit_toman": "0",
+    "shop_low_balance_usd": str(SHOP_LOW_BALANCE_USD),
 }
 
 class BotDatabase:
@@ -241,6 +253,58 @@ class BotDatabase:
                     pin TEXT NOT NULL,
                     created_at INTEGER NOT NULL,
                     PRIMARY KEY (telegram_id, pin)
+                )
+            """)
+
+            # Digital product shop catalog (curated opt-in allowlist from ProdSeller)
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS shop_products (
+                    product_id TEXT PRIMARY KEY,
+                    enabled INTEGER NOT NULL DEFAULT 0,
+                    upstream_name TEXT NOT NULL,
+                    upstream_description TEXT DEFAULT '',
+                    upstream_price_usd REAL NOT NULL DEFAULT 0,
+                    public_price_usd REAL NOT NULL DEFAULT 0,
+                    in_stock INTEGER NOT NULL DEFAULT 0,
+                    requires_email_activation INTEGER NOT NULL DEFAULT 0,
+                    activation_prompt TEXT DEFAULT '',
+                    delivery_type TEXT DEFAULT 'instant',
+                    sold_count INTEGER NOT NULL DEFAULT 0,
+                    image_url TEXT DEFAULT '',
+                    display_title TEXT DEFAULT '',
+                    display_description TEXT DEFAULT '',
+                    category TEXT DEFAULT '',
+                    custom_price_toman INTEGER,
+                    markup_pct_override REAL,
+                    sort_order INTEGER NOT NULL DEFAULT 100,
+                    last_synced_at INTEGER NOT NULL DEFAULT 0
+                )
+            """)
+
+            # Digital product shop orders
+            await db.execute("""
+                CREATE TABLE IF NOT EXISTS shop_orders (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    order_id TEXT UNIQUE NOT NULL,
+                    telegram_id INTEGER NOT NULL,
+                    product_id TEXT NOT NULL,
+                    product_title TEXT NOT NULL,
+                    quantity INTEGER NOT NULL DEFAULT 1,
+                    customer_email TEXT DEFAULT '',
+                    amount_toman INTEGER NOT NULL,
+                    cost_usd REAL NOT NULL DEFAULT 0,
+                    hooshpay_uid TEXT UNIQUE,
+                    payment_url TEXT DEFAULT '',
+                    hooshpay_status TEXT NOT NULL DEFAULT 'pending',
+                    prodseller_order_id TEXT DEFAULT '',
+                    prodseller_status TEXT NOT NULL DEFAULT 'none',
+                    idempotency_key TEXT UNIQUE NOT NULL,
+                    delivered_keys_json TEXT DEFAULT '[]',
+                    activation_instructions_json TEXT DEFAULT '[]',
+                    error_message TEXT DEFAULT '',
+                    created_at INTEGER NOT NULL,
+                    paid_at INTEGER,
+                    updated_at INTEGER NOT NULL
                 )
             """)
 
@@ -898,3 +962,277 @@ class BotDatabase:
                 if row:
                     return dict(row)
         return None
+
+    # ==========================================
+    # DIGITAL PRODUCT SHOP (PRODSELLER)
+    # ==========================================
+
+    async def upsert_shop_products_from_upstream(self, products: list) -> dict:
+        """
+        Syncs ProdSeller catalog into `shop_products`.
+        - Newly discovered items default to enabled=0 (strict opt-in allowlist).
+        - Admin overrides (enabled, display_title, display_description, custom_price_toman, markup_pct_override) are preserved.
+        - Previously known items missing from upstream are marked in_stock=0.
+        """
+        import time as _t
+        now = int(_t.time())
+        seen_ids = set()
+        inserted = 0
+        updated = 0
+        async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
+            for item in (products or []):
+                pid = str(item.get("id") or "").strip()
+                if not pid:
+                    continue
+                seen_ids.add(pid)
+                u_name = str(item.get("name") or pid).strip()
+                u_desc = str(item.get("description") or "").strip()
+                u_price = float(item.get("price") if item.get("price") is not None else (item.get("finalPrice") or 0.0))
+                pub_price = float(item.get("publicPrice") if item.get("publicPrice") is not None else u_price)
+                in_stock = 1 if item.get("inStock") else 0
+                req_email = 1 if item.get("requiresEmailActivation") else 0
+                act_prompt = str(item.get("activationPrompt") or "").strip()
+                deliv = item.get("delivery") if isinstance(item.get("delivery"), dict) else {}
+                deliv_type = str(deliv.get("type") or "instant").strip()
+                sold_cnt = int(item.get("sold") or 0)
+                img_url = str(item.get("imageUrl") or "").strip()
+
+                async with db.execute("SELECT product_id FROM shop_products WHERE product_id = ?", (pid,)) as cur:
+                    exists = await cur.fetchone() is not None
+                if exists:
+                    await db.execute("""
+                        UPDATE shop_products SET
+                            upstream_name = ?,
+                            upstream_description = ?,
+                            upstream_price_usd = ?,
+                            public_price_usd = ?,
+                            in_stock = ?,
+                            requires_email_activation = ?,
+                            activation_prompt = ?,
+                            delivery_type = ?,
+                            sold_count = ?,
+                            image_url = ?,
+                            last_synced_at = ?
+                        WHERE product_id = ?
+                    """, (u_name, u_desc, u_price, pub_price, in_stock, req_email, act_prompt, deliv_type, sold_cnt, img_url, now, pid))
+                    updated += 1
+                else:
+                    await db.execute("""
+                        INSERT INTO shop_products (
+                            product_id, enabled, upstream_name, upstream_description,
+                            upstream_price_usd, public_price_usd, in_stock,
+                            requires_email_activation, activation_prompt, delivery_type,
+                            sold_count, image_url, last_synced_at
+                        ) VALUES (?, 0, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, (pid, u_name, u_desc, u_price, pub_price, in_stock, req_email, act_prompt, deliv_type, sold_cnt, img_url, now))
+                    inserted += 1
+
+            # Mark disappeared upstream products out of stock (never delete history)
+            marked_oos = 0
+            if seen_ids:
+                placeholders = ",".join("?" for _ in seen_ids)
+                cur = await db.execute(
+                    f"UPDATE shop_products SET in_stock = 0, last_synced_at = ? WHERE product_id NOT IN ({placeholders}) AND in_stock = 1",
+                    [now, *seen_ids],
+                )
+                marked_oos = cur.rowcount or 0
+            await db.commit()
+        return {"inserted": inserted, "updated": updated, "marked_oos": marked_oos, "total_upstream": len(seen_ids)}
+
+    async def list_shop_products(
+        self,
+        enabled_only: bool = False,
+        in_stock_only: bool = False,
+        search: str = "",
+        filter_mode: str = "all",
+    ) -> list:
+        clauses = []
+        params = []
+        if enabled_only:
+            clauses.append("enabled = 1")
+        if in_stock_only:
+            clauses.append("in_stock = 1")
+        if filter_mode == "enabled":
+            clauses.append("enabled = 1")
+        elif filter_mode == "oos":
+            clauses.append("in_stock = 0")
+        elif filter_mode == "in_stock":
+            clauses.append("in_stock = 1")
+        if search and search.strip():
+            like = f"%{search.strip()}%"
+            clauses.append("(upstream_name LIKE ? OR display_title LIKE ? OR upstream_description LIKE ?)")
+            params.extend([like, like, like])
+        where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        sql = f"""
+            SELECT * FROM shop_products
+            {where_sql}
+            ORDER BY enabled DESC, in_stock DESC, sort_order ASC, sold_count DESC, upstream_name ASC
+        """
+        async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(sql, params) as cur:
+                rows = await cur.fetchall()
+                return [dict(r) for r in rows]
+
+    async def count_shop_products(self) -> dict:
+        async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
+            async with db.execute("""
+                SELECT
+                    COUNT(*),
+                    SUM(CASE WHEN enabled = 1 THEN 1 ELSE 0 END),
+                    SUM(CASE WHEN enabled = 1 AND in_stock = 1 THEN 1 ELSE 0 END),
+                    SUM(CASE WHEN in_stock = 1 THEN 1 ELSE 0 END)
+                FROM shop_products
+            """) as cur:
+                row = await cur.fetchone()
+                return {
+                    "total": int(row[0] or 0),
+                    "enabled": int(row[1] or 0),
+                    "enabled_in_stock": int(row[2] or 0),
+                    "in_stock": int(row[3] or 0),
+                }
+
+    async def get_shop_product(self, product_id: str):
+        async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute("SELECT * FROM shop_products WHERE product_id = ?", (product_id,)) as cur:
+                row = await cur.fetchone()
+                return dict(row) if row else None
+
+    async def toggle_shop_product_enabled(self, product_id: str, enabled: int = None):
+        async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
+            async with db.execute("SELECT enabled FROM shop_products WHERE product_id = ?", (product_id,)) as cur:
+                row = await cur.fetchone()
+            if not row:
+                return None
+            new_val = (0 if row[0] else 1) if enabled is None else (1 if enabled else 0)
+            await db.execute("UPDATE shop_products SET enabled = ? WHERE product_id = ?", (new_val, product_id))
+            await db.commit()
+            return bool(new_val)
+
+    async def update_shop_product_fields(self, product_id: str, **fields) -> bool:
+        allowed = {
+            "enabled", "display_title", "display_description", "category",
+            "custom_price_toman", "markup_pct_override", "sort_order",
+            "in_stock", "upstream_price_usd", "public_price_usd", "last_synced_at",
+        }
+        updates = {k: v for k, v in fields.items() if k in allowed}
+        if not updates:
+            return False
+        set_sql = ", ".join(f"{k} = ?" for k in updates.keys())
+        params = list(updates.values()) + [product_id]
+        async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
+            cur = await db.execute(f"UPDATE shop_products SET {set_sql} WHERE product_id = ?", params)
+            await db.commit()
+            return (cur.rowcount or 0) > 0
+
+    async def create_shop_order(
+        self,
+        order_id: str,
+        telegram_id: int,
+        product_id: str,
+        product_title: str,
+        quantity: int,
+        amount_toman: int,
+        cost_usd: float,
+        idempotency_key: str,
+        customer_email: str = "",
+        hooshpay_uid: str = None,
+        payment_url: str = "",
+        hooshpay_status: str = "pending",
+    ) -> dict:
+        now = int(time.time())
+        async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
+            await db.execute("""
+                INSERT INTO shop_orders (
+                    order_id, telegram_id, product_id, product_title, quantity,
+                    customer_email, amount_toman, cost_usd, hooshpay_uid, payment_url,
+                    hooshpay_status, prodseller_status, idempotency_key, created_at, updated_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'none', ?, ?, ?)
+            """, (
+                order_id, int(telegram_id), product_id, product_title, int(quantity),
+                customer_email or "", int(amount_toman), float(cost_usd),
+                hooshpay_uid, payment_url or "", hooshpay_status, idempotency_key, now, now,
+            ))
+            await db.commit()
+        return await self.get_shop_order(order_id)
+
+    async def get_shop_order(self, order_id: str):
+        async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute("SELECT * FROM shop_orders WHERE order_id = ?", (order_id,)) as cur:
+                row = await cur.fetchone()
+                return dict(row) if row else None
+
+    async def update_shop_order(self, order_id: str, **fields) -> bool:
+        allowed = {
+            "hooshpay_uid", "payment_url", "hooshpay_status", "prodseller_order_id",
+            "prodseller_status", "delivered_keys_json", "activation_instructions_json",
+            "error_message", "paid_at", "customer_email", "cost_usd",
+        }
+        updates = {k: v for k, v in fields.items() if k in allowed}
+        if not updates:
+            return False
+        updates["updated_at"] = int(time.time())
+        set_sql = ", ".join(f"{k} = ?" for k in updates.keys())
+        params = list(updates.values()) + [order_id]
+        async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
+            cur = await db.execute(f"UPDATE shop_orders SET {set_sql} WHERE order_id = ?", params)
+            await db.commit()
+            return (cur.rowcount or 0) > 0
+
+    async def list_user_shop_orders(self, telegram_id: int, limit: int = 15) -> list:
+        async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT * FROM shop_orders WHERE telegram_id = ? ORDER BY created_at DESC LIMIT ?",
+                (int(telegram_id), int(limit)),
+            ) as cur:
+                rows = await cur.fetchall()
+                return [dict(r) for r in rows]
+
+    async def list_pending_shop_invoices(self) -> list:
+        async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT * FROM shop_orders WHERE hooshpay_status = 'pending' AND hooshpay_uid IS NOT NULL AND hooshpay_uid != ''",
+            ) as cur:
+                rows = await cur.fetchall()
+                return [dict(r) for r in rows]
+
+    async def list_awaiting_activation_orders(self) -> list:
+        async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT * FROM shop_orders WHERE hooshpay_status = 'paid' AND prodseller_status IN ('paid', 'pending') AND prodseller_order_id != ''",
+            ) as cur:
+                rows = await cur.fetchall()
+                return [dict(r) for r in rows]
+
+    async def list_action_needed_shop_orders(self, limit: int = 20) -> list:
+        async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
+            db.row_factory = aiosqlite.Row
+            async with db.execute(
+                "SELECT * FROM shop_orders WHERE hooshpay_status = 'paid' AND prodseller_status IN ('failed', 'needs_admin', 'none', 'paid', 'pending') ORDER BY created_at DESC LIMIT ?",
+                (int(limit),),
+            ) as cur:
+                rows = await cur.fetchall()
+                return [dict(r) for r in rows]
+
+    async def get_shop_stats(self) -> dict:
+        async with aiosqlite.connect(self.db_path, timeout=15.0) as db:
+            async with db.execute("""
+                SELECT
+                    COUNT(*),
+                    SUM(CASE WHEN hooshpay_status = 'paid' THEN 1 ELSE 0 END),
+                    SUM(CASE WHEN hooshpay_status = 'paid' THEN amount_toman ELSE 0 END),
+                    SUM(CASE WHEN hooshpay_status = 'paid' AND prodseller_status IN ('failed', 'needs_admin') THEN 1 ELSE 0 END)
+                FROM shop_orders
+            """) as cur:
+                row = await cur.fetchone()
+                return {
+                    "total_orders": int(row[0] or 0),
+                    "paid_orders": int(row[1] or 0),
+                    "revenue_toman": int(row[2] or 0),
+                    "action_needed": int(row[3] or 0),
+                }

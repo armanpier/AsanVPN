@@ -41,6 +41,7 @@ from database import BotDatabase
 from hooshpay import HooshPayClient
 from worker_client import WorkerClient
 from backup_manager import BackupManager
+from shop_handlers import ShopController
 
 # Logging
 logging.basicConfig(
@@ -53,6 +54,7 @@ db = BotDatabase()
 hooshpay = HooshPayClient()
 worker = WorkerClient()
 backup_mgr = BackupManager()
+shop = ShopController(db=db, hooshpay=hooshpay)
 
 CHANNEL_BACKUP_ID = "-1004389472709"
 
@@ -81,6 +83,9 @@ def get_main_keyboard(user_id: int):
         [
             KeyboardButton("🎁 دریافت اشتراک تست رایگان", style="danger"),
             KeyboardButton("🎁 شارژ اشتراک دیگری", style="primary")
+        ],
+        [
+            KeyboardButton("🛍 فروشگاه اکانت و API", style="success")
         ]
     ]
     if is_admin(user_id):
@@ -1218,6 +1223,9 @@ async def show_admin_dashboard(update: Update, context: ContextTypes.DEFAULT_TYP
         ],
         [
             InlineKeyboardButton("🔔 تنظیمات اعلانات", callback_data="admin_notifications"),
+            InlineKeyboardButton("🛍 مدیریت فروشگاه دیجیتال", callback_data="shop_admin", style="success")
+        ],
+        [
             InlineKeyboardButton("🔙 بازگشت به منوی کاربری", callback_data="admin_exit")
         ]
     ]
@@ -3568,12 +3576,22 @@ async def text_message_router(update: Update, context: ContextTypes.DEFAULT_TYPE
     user_id = update.effective_user.id
     raw_text = (update.message.text or "").strip()
 
+    # Check shop wizard states first (email activation / admin product search & price edits)
+    if await shop.handle_text_input(update, context):
+        return
+
     # Check admin wizards first
     if await handle_admin_text_inputs(update, context):
         return
 
     clean = clean_persian_text(raw_text)
     state = USER_STATES.get(user_id)
+
+    # 0. Digital product shop (green button)
+    if "فروشگاه" in clean or raw_text.startswith("/shop") or raw_text.lower() == "shop":
+        USER_STATES.pop(user_id, None)
+        await shop.show_shop_home(update, context, page=0)
+        return
 
     # 1. Status / Subscription check
     if "وضعیت" in clean or "استعلام" in clean or raw_text.startswith("/status") or raw_text.lower() == "status":
@@ -3717,6 +3735,7 @@ async def setup_bot_commands(application: Application):
     """Sets bot commands and persistent Menu Button in Telegram input box."""
     user_commands = [
         BotCommand("start", "🚀 منوی اصلی و شروع مجدد (Restart)"),
+        BotCommand("shop", "🛍 فروشگاه اکانت و API"),
         BotCommand("plans", "🛒 خرید اشتراک جدید"),
         BotCommand("test", "🎁 دریافت اشتراک تست رایگان (۱ روزه)"),
         BotCommand("renew", "🔄 تمدید و شارژ اشتراک"),
@@ -3734,6 +3753,7 @@ async def setup_bot_commands(application: Application):
     admin_commands = [
         BotCommand("start", "🚀 منوی اصلی و شروع مجدد (Restart)"),
         BotCommand("admin", "⚙️ پنل مدیریت هوشمند ربات"),
+        BotCommand("shop", "🛍 فروشگاه اکانت و API"),
         BotCommand("delpin", "🗑 حذف و ابطال اشتراک کاربر"),
         BotCommand("plans", "🛒 خرید اشتراک جدید"),
         BotCommand("test", "🎁 دریافت اشتراک تست رایگان (۱ روزه)"),
@@ -3779,6 +3799,7 @@ def build_app() -> Application:
     app.add_handler(CommandHandler("removesub", admin_delpin_command))
     app.add_handler(CommandHandler("settings", show_admin_dashboard))
     app.add_handler(CommandHandler("plans", show_plans_menu))
+    app.add_handler(CommandHandler("shop", shop.show_shop_home))
     app.add_handler(CommandHandler("test", claim_free_test_plan))
     app.add_handler(CommandHandler("renew", ask_renew_pin))
     app.add_handler(CommandHandler(["charge", "gift"], ask_charge_other_pin))
@@ -3816,6 +3837,9 @@ def build_app() -> Application:
         await handle_renew_pin_input(q, context, pin)
     app.add_handler(CallbackQueryHandler(renew_direct, pattern=r"^renew_pin_direct:"))
 
+    # Shop callbacks (customer + admin)
+    app.add_handler(CallbackQueryHandler(shop.callback_router, pattern=r"^shop_"))
+
     # Admin callbacks
     app.add_handler(CallbackQueryHandler(admin_callback_router, pattern=r"^(admin_|toggle_|set_backup_|prio_|test_pnl|pnl_)"))
 
@@ -3828,6 +3852,10 @@ def build_app() -> Application:
         app.job_queue.run_repeating(auto_check_pending_invoices, interval=25.0, first=10.0)
         # Check backup schedule every 10 minutes (600 seconds)
         app.job_queue.run_repeating(daily_backup_job, interval=600.0, first=30.0)
+        # Digital shop jobs: pending HooshPay verification, email-activation polling, catalog stock refresh
+        app.job_queue.run_repeating(shop.auto_check_pending_invoices, interval=30.0, first=20.0)
+        app.job_queue.run_repeating(shop.auto_poll_activations, interval=120.0, first=45.0)
+        app.job_queue.run_repeating(shop.auto_refresh_catalog, interval=1800.0, first=60.0)
 
     return app
 

@@ -25,3 +25,11 @@ CHANNEL_USERNAME = os.getenv("CHANNEL_USERNAME", "").strip()
 
 # Database
 DB_PATH = os.getenv("DB_PATH", "bot_data.db").strip()
+
+# ProdSeller Digital Shop API
+PRODSELLER_API_KEY = os.getenv("PRODSELLER_API_KEY", "").strip()
+PRODSELLER_BASE_URL = os.getenv("PRODSELLER_BASE_URL", "https://prodseller.com/v1").rstrip("/")
+SHOP_DEFAULT_USDT_TOMAN_RATE = int(os.getenv("SHOP_DEFAULT_USDT_TOMAN_RATE", "290500") or 290500)
+SHOP_DEFAULT_MARKUP_PCT = float(os.getenv("SHOP_DEFAULT_MARKUP_PCT", "100") or 100)
+SHOP_LOW_BALANCE_USD = float(os.getenv("SHOP_LOW_BALANCE_USD", "5") or 5)
+
